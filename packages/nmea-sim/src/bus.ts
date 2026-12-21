@@ -7,7 +7,7 @@ import { fluctuatingValues } from "./fluctuations.js";
 import type { VirtualBus } from "./gateway.js";
 import { circuits, profiles, validateConfig, type BusConfig, type Device } from "./profiles.js";
 
-// Apply scenario changes once so the dashboard and RAW encoder see the same sample.
+// Apply scenario changes once so live readings and the RAW encoder use the same sample.
 function sample(d: Device, scenario: string, elapsed: number) {
   const values = scenario === "fluctuating" ? fluctuatingValues(d, elapsed) : { ...d.values };
   const anchored = scenario === "anchored-overnight" || scenario === "bedtime-exception";

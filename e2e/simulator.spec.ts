@@ -31,7 +31,7 @@ test("shutdown does not wait for Chromium to use a preconnected HTTP socket", as
   expect(forced, "shutdown required closing the client first").toBe(false);
 });
 
-test("the helm follows simulated traffic and a boat can be built, cloned and shared", async ({ page }) => {
+test("instrument rows expand independently and devices are added from the library", async ({ page }) => {
   const directory = await mkdtemp(join(tmpdir(), "marine-lab-"));
   const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
   const url = `http://127.0.0.1:${server.httpPort}`;
@@ -40,9 +40,19 @@ test("the helm follows simulated traffic and a boat can be built, cloned and sha
     document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   try {
     await page.goto(url);
-    const dial = page.locator(".dial-number");
-    await expect(dial).toHaveText("2450");
-    await expect(page.locator(".tile").first()).toContainText("15.7ft");
+    const sensor = page.getByRole("button", { name: "Airmar DST810, source 65", exact: true });
+    const depth = page.locator("#devices .readings div").filter({ hasText: "Water depth (m)" }).locator("dd");
+    await expect(sensor).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#devices .readings:visible")).toHaveCount(0);
+    await sensor.press("Enter");
+    await expect(depth).toBeVisible();
+    await expect(depth).toHaveText("4.8");
+    await expect(page.getByRole("region", { name: "Instrument dashboard" })).toHaveCount(0);
+    const switches = page.getByRole("button", { name: "CZone Control 1, source 43", exact: true });
+    await switches.click();
+    await expect(depth).toBeVisible();
+    await expect(page.locator(".channels")).toBeVisible();
+    await noOverflow();
     await expect(page.locator(".channels dt")).toHaveText(
       Array.from({ length: 14 }, (_, i) => `Channel ${i + 1}`));
     await page.getByRole("button", { name: "Edit CZone Control 1, source 43" }).click();
@@ -50,20 +60,40 @@ test("the helm follows simulated traffic and a boat can be built, cloned and sha
     await page.locator("#cancel").click();
     await expect(page.locator('#scenario option[value="bedtime-exception"]')).toHaveText("Anchored · channels 1–4 on");
     await page.locator("#scenario").selectOption("anchored-overnight");
-    await expect(dial).toHaveText("0");
-    await page.locator(".gauge").click();
+    await expect(page.locator("#overlay")).toContainText("transmitted values may differ");
+    await expect(sensor).toHaveAttribute("aria-expanded", "true");
+    await switches.click();
+    await expect(page.locator(".channels")).toBeHidden();
+    await page.getByRole("button", { name: "Hyundai SeasAll S270, source 66", exact: true }).click();
+    await page.getByRole("button", { name: "Edit Hyundai SeasAll S270, source 66" }).click();
     await expect(page.getByLabel("Engine speed (rpm)")).toHaveValue("2450");
     await page.locator("#cancel").click();
     await page.locator("#scenario").selectOption("bus-silent");
-    await expect(dial).toHaveText("—");
+    await expect(page.locator("#overlay")).toContainText("The bus is silent");
     await nav("My boats");
     await page.getByText("New boat", { exact: false }).first().click();
     await page.getByLabel("Boat name").fill("Pelican");
     await page.locator("#boat-save").click();
     await expect(page.locator("#boat-name")).toHaveText("Pelican");
     await expect(page.locator("#total")).toHaveText("0");
-    await nav("Device library");
+    await page.getByRole("link", { name: "Add from Library" }).click();
+    await expect(page.locator("#destination")).toHaveText("Pelican");
     const { profiles } = await (await fetch(`${url}/api/state`)).json();
+    const { manufacturers } = await (await fetch(`${url}/library.json`)).json();
+    await expect(page.locator(".product")).toHaveCount(Object.values(manufacturers).flatMap(Object.values).length);
+    const epoch = page.locator(".product").filter({ hasText: "DP12300H" });
+    await expect(epoch).toContainText("Catalog only");
+    await expect(epoch.getByRole("button", { name: /to boat/ })).toHaveCount(0);
+    await epoch.getByRole("button", { name: "Top", exact: true }).click();
+    await epoch.locator("img").evaluate((img: HTMLImageElement) => img.decode());
+    await epoch.getByRole("button", { name: /Specifications/ }).click();
+    const specs = page.getByRole("dialog", { name: "DP12300H" });
+    await specs.locator("summary").filter({ hasText: /^Battery$/ }).click();
+    await expect(specs.getByText("300 Ah", { exact: true })).toBeVisible();
+    await noOverflow();
+    await specs.getByRole("button", { name: "Close" }).click();
+    await page.getByLabel("Simulatable only").check();
+    await expect(epoch).toHaveCount(0);
     await expect(page.locator(".product")).toHaveCount(Object.keys(profiles).filter(id => id !== "environment").length);
     await noOverflow();
     await page.getByLabel("Manufacturer", { exact: true }).selectOption("Airmar");
@@ -72,12 +102,17 @@ test("the helm follows simulated traffic and a boat can be built, cloned and sha
     await page.getByLabel("Search library").fill("128267");
     await expect(page.locator(".product")).toHaveCount(1);
     await page.getByRole("button", { name: "Add Airmar DST810 to boat" }).click();
-    await expect(page.locator("#profile")).toHaveValue("multisensor");
-    await page.locator("#save").click();
+    const editor = page.getByRole("dialog", { name: "Airmar DST810" });
+    await expect(editor).toBeVisible();
+    await expect(editor.getByLabel("Profile")).toHaveCount(0);
+    await editor.getByRole("button", { name: "Add to boat" }).click();
     await expect(page.getByRole("dialog")).not.toBeVisible();
-    await nav("Simulator");
+    await expect(page.locator("#simulator")).toBeVisible();
     await expect(page.locator("#total")).toHaveText("1");
-    await expect(dial).toHaveText("15.7");
+    await expect(sensor).toHaveAttribute("aria-expanded", "false");
+    await sensor.click();
+    await expect(depth).toBeVisible();
+    await expect(depth).toHaveText("4.8");
     await noOverflow();
     await nav("My boats");
     await page.getByRole("button", { name: "Clone" }).click();
@@ -85,6 +120,7 @@ test("the helm follows simulated traffic and a boat can be built, cloned and sha
     await expect(page.locator("#boat-name")).toHaveText("Pelican copy");
     await page.getByRole("switch").click();
     await expect(page.getByRole("switch")).not.toBeChecked();
+    await expect(sensor).toHaveAttribute("aria-expanded", "false");
     await nav("My boats");
     await noOverflow();
     await page.locator(".boat").filter({ has: page.getByRole("heading", { name: "Pelican", exact: true }) })
@@ -101,7 +137,8 @@ test("the helm follows simulated traffic and a boat can be built, cloned and sha
     await expect(page.locator("#boat-name")).toHaveText("Restored");
     await expect(page.getByRole("switch")).toBeChecked();
     await page.reload();
-    await expect(dial).toHaveText("15.7");
+    await sensor.click();
+    await expect(depth).toHaveText("4.8");
     await expect(page.locator("#boat-name")).toHaveText("Restored");
   } finally {
     await server.close();
@@ -120,12 +157,12 @@ test("approved artwork and build details work offline; release checks are explic
       return checks === 1 ? route.fulfill({ json: { latest: "2.10.0", newer: true } }) : route.fulfill({ status: 503 });
     });
     await page.goto(url);
-    await expect(page.locator('#devices img[src="/art/multisensor/front.svg"]')).toHaveJSProperty("complete", true);
+    await expect(page.locator('#devices img[src^="/art/multisensor/front.svg"]')).toHaveJSProperty("complete", true);
     await page.getByRole("navigation").getByText("Device library").click();
     const card = page.locator(".product").filter({ hasText: "SmartShunt 500A" });
     for (const view of ["Top", "Back", "Front"]) {
       await card.getByRole("button", { name: view, exact: true }).click();
-      await expect(card.locator("img")).toHaveAttribute("src", `/art/battery/${view.toLowerCase()}.svg`);
+      await expect(card.locator("img")).toHaveAttribute("src", new RegExp(`^/art/battery/${view.toLowerCase()}\\.svg\\?v=`));
       await card.locator("img").evaluate((img: HTMLImageElement) => img.decode());
     }
     expect((await fetch(`${url}/art/battery/left.svg`)).status).toBe(404);
@@ -173,8 +210,8 @@ test("adds an S270 alongside an existing generic ECU with a separate engine inst
     });
     expect(response.ok).toBe(true);
     await page.goto(url);
-    await page.locator("#add").click();
-    await page.locator("#profile").selectOption({ label: "Engine · Hyundai SeasAll S270" });
+    await page.getByRole("link", { name: "Add from Library" }).click();
+    await page.getByRole("button", { name: "Add Hyundai SeasAll S270 to boat" }).click();
     await expect(page.getByRole("dialog")).toContainText("PROTOCOLS=HYUNDAI · ENGINE_CAN_SPEED=500");
     await expect(page.getByLabel("Instance", { exact: true })).toHaveValue("1");
     await page.getByLabel("Fuel rate (L/h)").fill("19.8");
@@ -183,6 +220,8 @@ test("adds an S270 alongside an existing generic ECU with a separate engine inst
     await expect(page.locator("#total")).toHaveText("2");
     await page.reload();
     const card = page.getByRole("listitem").filter({ hasText: "Hyundai SeasAll S270" });
+    await card.locator(".device-toggle").click();
+    await expect(card.locator(".readings")).toBeVisible();
     await expect(card.locator("dd")).toHaveText(["2450", "19.8", "92", "14.2", "51"]);
     await expect(card).toContainText("HYUNDAI · 500 kbit/s");
   } finally {
@@ -208,8 +247,10 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     await expect(page.locator("#clients")).toHaveText("1");
     await expect(page.locator("#total")).toHaveText("10");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByRole("button", { name: "Airmar DST810, source 65", exact: true }).click();
     await page.locator("#scenario").selectOption({ label: "Gentle fluctuations" });
     const depth = page.locator('dd[data-src="65"][data-field="depth"]');
+    await expect(depth).toBeVisible();
     await expect(depth).toHaveText(/^\d/);
     const firstDepth = await depth.innerText();
     await expect(depth).not.toHaveText(firstDepth, { timeout: 8000 });
@@ -217,8 +258,9 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     await expect(page.getByLabel("Water depth (m)")).toHaveValue("4.8");
     await page.locator("#cancel").click();
     await page.locator("#scenario").selectOption("normal");
-    await expect(page.locator("#overlay")).toContainText("Online devices transmit");
+    await expect(page.locator("#overlay")).toBeEmpty();
     expect((await state()).config).toEqual(initial.config);
+    await page.getByRole("button", { name: "SmartShunt 500A, source 21", exact: true }).click();
     await page.getByRole("button", { name: "Edit SmartShunt 500A, source 21" }).click();
     await page.getByLabel("Voltage (V)").fill("11.8");
     await page.getByRole("button", { name: "Save changes" }).click();
@@ -233,11 +275,12 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     await page.getByRole("button", { name: "Duplicate device", exact: true }).click();
     await expect(page.locator("#total")).toHaveText("11");
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole("button", { name: "SmartShunt 500A, source 23", exact: true }).click();
     await page.getByRole("button", { name: /Remove .*source 23$/ }).click();
     await page.getByRole("button", { name: "Remove device", exact: true }).click();
     await expect(page.locator("#total")).toHaveText("10");
-    await page.locator("#add").click();
-    await page.locator("#profile").selectOption("multisensor");
+    await page.getByRole("link", { name: "Add from Library" }).click();
+    await page.getByRole("button", { name: "Add Airmar DST810 to boat" }).click();
     await page.getByLabel("Water depth (m)").fill("12.34");
     await page.getByLabel("Water temperature (°C)").fill("18.5");
     await page.getByLabel("Speed through water (kn)").fill("5.6");

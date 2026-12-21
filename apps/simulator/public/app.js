@@ -1,11 +1,9 @@
-import { buildHelm } from "./helm.js";
-
 const byId = (id) => document.getElementById(id);
 const rack = byId("devices");
+const expanded = new Set();
 const scenario = byId("scenario");
 const editor = byId("editor");
 const form = byId("form");
-const profile = byId("profile");
 const fields = byId("fields");
 const boatEditor = byId("boat-editor");
 const boatForm = byId("boat-form");
@@ -18,8 +16,9 @@ let polling;
 let saving = false;
 let paused = false;
 let feedbackTimer;
-let updateHelm;
 let library;
+let libraryRevision;
+let libraryRequest = 0;
 let boatDraft;
 
 function element(tag, text, className) {
@@ -38,20 +37,22 @@ async function loadArtwork() {
   document.querySelector(".symbols").append(...sprite.querySelectorAll("svg > defs, svg > symbol"));
 }
 
-function illustration(role, gallery = false) {
-  const views = state?.artwork?.[role] ?? [];
+function illustration(role, item) {
+  const paths = item?.views ?? state?.artwork[role] ?? {};
+  const views = Object.keys(paths);
   if (views.includes("front")) {
     const image = element("img", undefined, "instrument");
     image.alt = "";
-    image.src = `/art/${role}/front.svg`;
-    if (!gallery || views.length === 1) return image;
+    const url = view => `${paths[view]}?v=${item ? libraryRevision : state.catalog.revision}`;
+    image.src = url("front");
+    if (!item || views.length === 1) return image;
     const group = element("div");
     const controls = element("div", undefined, "view-picker");
     for (const view of views) {
       const button = element("button", view[0].toUpperCase() + view.slice(1));
       button.setAttribute("aria-pressed", String(view === "front"));
       button.addEventListener("click", () => {
-        image.src = `/art/${role}/${view}.svg`;
+        image.src = url(view);
         for (const option of controls.children) option.setAttribute("aria-pressed", String(option === button));
       });
       controls.append(button);
@@ -65,7 +66,13 @@ function illustration(role, gallery = false) {
   svg.setAttribute("class", "instrument");
   svg.setAttribute("aria-hidden", "true");
   const use = document.createElementNS(ns, "use");
-  use.setAttribute("href", `#${role}`);
+  if (item && item.make !== "Generic") {
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.classList.add("missing-art", "icon");
+    use.setAttribute("href", "#library-icon");
+  } else {
+    use.setAttribute("href", `#${role}`);
+  }
   svg.append(use);
   return svg;
 }
@@ -100,28 +107,35 @@ function choices(role, key) {
   if (role === "tank" && key === "fluid") return fluids;
 }
 
-function deviceCard(device, index) {
+function deviceRow(device, index) {
   const { role, modelId, src, instance, online, periodMs, values } = device;
-  const card = element("li", undefined, online ? "panel" : "panel offline");
+  const row = element("li", undefined, online ? "device" : "device offline");
   const head = element("div", undefined, "device-head");
-  const title = element("div");
-  title.append(element("h3", modelId), element("p", `${roleName(role)} · SRC ${src} · Instance ${instance}`, "device-meta"));
-  const can = state.profiles[role].engineCan;
-  if (can) title.append(element("p", `${can.PROTOCOLS} · ${can.ENGINE_CAN_SPEED} kbit/s`, "device-meta"));
+  const details = element("div", undefined, "device-details");
+  details.id = `details-${src}`;
+  details.hidden = !expanded.has(src);
 
   function action(key, label, className) {
     const button = element("button", label, className);
     button.type = "button";
     button.dataset.action = key;
     button.dataset.index = index;
-    button.setAttribute("aria-label", `${key === "power" ? "Power" : label} ${modelId}, source ${src}`);
+    const verb = key === "power" ? "Power" : label;
+    button.setAttribute("aria-label", `${verb ? `${verb} ` : ""}${modelId}, source ${src}`);
     return button;
   }
 
+  const heading = element("h3");
+  const toggle = action("toggle", "", "device-toggle");
+  toggle.setAttribute("aria-expanded", String(!details.hidden));
+  toggle.setAttribute("aria-controls", details.id);
+  toggle.append(illustration(role === "environment" ? "multisensor" : role),
+    element("span", modelId, "device-name"), element("span", `SRC ${src} · Instance ${instance}`, "device-meta"));
+  heading.append(toggle);
   const power = action("power", online ? "Online" : "Offline", "power");
   power.setAttribute("role", "switch");
   power.setAttribute("aria-checked", String(online));
-  head.append(illustration(role === "environment" ? "multisensor" : role), title, power);
+  head.append(heading, power);
 
   const readings = element("dl", undefined, role === "switch" ? "readings channels" : "readings");
   const live = online && role !== "switch" && state.config.scenario === "fluctuating";
@@ -145,13 +159,16 @@ function deviceCard(device, index) {
   const foot = element("div", undefined, "device-foot");
   const actions = element("div", undefined, "actions");
   actions.append(action("edit", "Edit"), action("duplicate", "Duplicate"), action("remove", "Remove", "danger"));
-  foot.append(element("span", `Every ${periodMs} ms`, "rate"), actions);
-  card.append(head, readings, foot);
-  return card;
+  const can = state.profiles[role].engineCan;
+  const info = [roleName(role), `Every ${periodMs} ms`];
+  if (can) info.push(can.PROTOCOLS, `${can.ENGINE_CAN_SPEED} kbit/s`);
+  foot.append(element("span", info.join(" · "), "rate"), actions);
+  details.append(readings, foot);
+  row.append(head, details);
+  return row;
 }
 
 function renderLiveReadings() {
-  updateHelm(state.liveReadings);
   if (state.config.scenario !== "fluctuating") return;
   for (const cell of rack.querySelectorAll("dd[data-field]")) {
     const { src, field } = cell.dataset;
@@ -179,7 +196,8 @@ function restoreFocus(previous) {
   } else if (previous.dataset.action) {
     const { index, action } = previous.dataset;
     const target = rack.children[Math.min(Number(index), rack.children.length - 1)];
-    (target?.querySelector(`[data-action="${action}"]`) ?? byId("add")).focus({ preventScroll: true });
+    const match = target?.querySelector(`[data-action="${action}"]`);
+    (match?.closest("[hidden]") ? target.querySelector(".device-toggle") : match ?? byId("add")).focus({ preventScroll: true });
   }
 }
 
@@ -194,6 +212,7 @@ function render(next) {
   connection(true);
   byId("clients").textContent = next.clients;
   if (state && state.activeBoat !== next.activeBoat) {
+    expanded.clear();
     paused = false;
     byId("pause").textContent = "Pause";
     byId("pause").setAttribute("aria-pressed", "false");
@@ -204,42 +223,44 @@ function render(next) {
   // Keep an open picker bound to the revision the user saw.
   if (!saving && CSS.supports("selector(select:open)") && scenario.matches(":open")) return;
   const firstLoad = !state;
-  const changed = next.revision !== state?.revision;
+  const catalogChanged = next.catalog.revision !== state?.catalog.revision;
+  const changed = next.revision !== state?.revision || catalogChanged;
+  if (catalogChanged || next.catalog.checkedAt !== state?.catalog.checkedAt) showCatalogStatus(next.catalog);
   state = next;
+  if (library && catalogChanged && libraryRevision !== state.catalog.revision) void loadLibrary();
   if (!changed) return renderLiveReadings();
   if (firstLoad && library) renderLibrary();
 
   const { devices } = state.config;
+  for (const src of expanded) {
+    if (!devices.some(device => device.src === src)) expanded.delete(src);
+  }
   const active = state.boats.find(boat => boat.id === state.activeBoat);
   byId("boat-name").textContent = byId("destination").textContent = active.name;
   renderBoats();
-  updateHelm = buildHelm(byId("helm"), state, device => openEditor("edit", device));
-  byId("online").textContent = `${devices.filter((d) => d.online).length} / ${devices.length}`;
+  byId("online").textContent = devices.filter((d) => d.online).length;
   byId("total").textContent = devices.length;
   byId("revision").textContent = `Revision ${state.revision}`;
   byId("empty").hidden = devices.length > 0;
-  byId("empty").textContent = "This boat is empty. Browse the device library to add your first instrument.";
-  byId("add").disabled = false;
+  byId("empty").textContent = "No instruments yet. Choose Add from Library to get started.";
   if (!scenario.options.length) options(scenario, Object.entries(state.scenarios));
   if (scenario.value !== state.config.scenario) scenario.value = state.config.scenario;
   scenario.disabled = false;
-  const manual = scenario.value === "normal";
-  byId("overlay").classList.toggle("active", !manual);
   const overlay = byId("overlay");
   if (scenario.value === "bus-silent") {
     overlay.textContent = "Scenario active. The bus is silent. Instrument settings below are saved baselines.";
   } else if (!devices.some(d => d.online)) {
     overlay.textContent = devices.length ? "Power on an instrument to see live readings." : "";
-  } else if (manual) {
-    overlay.textContent = "Online devices transmit the readings shown on their cards.";
+  } else if (scenario.value === "normal") {
+    overlay.textContent = "";
   } else if (scenario.value === "fluctuating") {
     overlay.textContent = "Live readings fluctuate around the saved settings.";
   } else {
-    overlay.textContent = "Scenario active. The dashboard shows transmitted values. Instrument cards show saved settings.";
+    overlay.textContent = "Scenario active. Instruments show saved settings; transmitted values may differ.";
   }
 
   const focus = document.activeElement;
-  rack.replaceChildren(...devices.map(deviceCard));
+  rack.replaceChildren(...devices.map(deviceRow));
   renderLiveReadings();
   if (focus.dataset.action) restoreFocus(focus);
 }
@@ -258,7 +279,6 @@ async function poll() {
   } catch {
     if (polling !== request) return;
     connection(false);
-    updateHelm?.({});
     if (!state) byId("empty").textContent = "Simulator unavailable. Reconnecting…";
   } finally {
     clearTimeout(timeout);
@@ -268,7 +288,7 @@ async function poll() {
 
 function busy(value) {
   saving = value;
-  byId("add").disabled = scenario.disabled = value;
+  scenario.disabled = value;
   byId("controls").disabled = byId("cancel").disabled = byId("save").disabled = value;
   byId("boat-controls").disabled = byId("boat-cancel").disabled = byId("boat-save").disabled = value;
   document.querySelector("main").inert = value;
@@ -302,10 +322,12 @@ async function save(config, success, boat) {
       }
       throw new Error(next.error || `Cannot save (HTTP ${response.status}).`);
     }
+    const added = draft?.mode === "add";
+    if (draft?.mode === "edit" && expanded.delete(draft.original.src)) expanded.add(draft.savedSrc);
     if (editor.open) closeEditor();
     if (boatEditor.open) boatEditor.close();
     render(next);
-    if (boat && boat.action !== "rename" && boat.action !== "delete") location.hash = "simulator";
+    if (added || (boat && boat.action !== "rename" && boat.action !== "delete")) location.hash = "simulator";
     feedback(success);
   } catch (error) {
     scenario.value = state.config.scenario;
@@ -426,23 +448,17 @@ function showFields(template) {
   fields.append(element("p", "Model and serial: 1–32 printable ASCII characters each.", "hint"));
 }
 
-function openEditor(mode, original, selectedRole) {
-  const titles = { edit: "Save changes", add: "Add device", duplicate: "Duplicate device", remove: "Remove device" };
+function openEditor(mode, original) {
+  const titles = { edit: "Save changes", add: "Add to boat", duplicate: "Duplicate device", remove: "Remove device" };
   draft = { mode, original, title: titles[mode], opener: document.activeElement, boat: state.activeBoat };
   message("notice");
-  byId("kind").textContent = original ? `${roleName(original.role)} · Source ${original.src}` : "New instrument";
-  byId("editor-title").textContent = mode === "edit" ? `Edit ${original.modelId}` : titles[mode];
+  byId("kind").textContent = mode === "add" ? `Adding to ${byId("boat-name").textContent}`
+    : `${roleName(original.role)} · Source ${original.src}`;
+  byId("editor-title").textContent = mode === "add" ? original.modelId
+    : mode === "edit" ? `Edit ${original.modelId}` : titles[mode];
   byId("save").textContent = titles[mode];
   byId("save").classList.toggle("danger", mode === "remove");
-  byId("choose").hidden = mode !== "add";
-  if (mode === "add") {
-    options(profile, Object.entries(state.profiles)
-      .filter(([role]) => role !== "environment")
-      .map(([role, { template }]) => [role, `${roleName(role)} · ${template.modelId}`]));
-    if (selectedRole) profile.value = selectedRole;
-    byId("kind").textContent = `Adding to ${byId("boat-name").textContent}`;
-  }
-  showFields(original ?? state.profiles[profile.value].template);
+  showFields(original);
   editor.showModal();
   if (mode === "remove") byId("cancel").focus();
 }
@@ -504,32 +520,31 @@ form.addEventListener("submit", (event) => {
       (d.manufacturerCode === device.manufacturerCode && d.uniqueNumber === device.uniqueNumber));
     if (duplicate) throw new Error("Source address, manufacturer + unique number, and instance within this device type must each be unique.");
     devices.splice(index, 0, device);
+    draft.savedSrc = device.src;
     save({ ...state.config, devices }, mode === "edit" ? "Changes saved" : "Device added");
   } catch (error) {
     message("problem", error.message);
   }
 });
 
-byId("add").addEventListener("click", () => openEditor("add"));
 byId("cancel").addEventListener("click", discard);
 editor.addEventListener("cancel", (event) => {
   event.preventDefault();
   discard();
 });
 fields.addEventListener("input", () => { draft.dirty = true; });
-profile.addEventListener("change", () => {
-  if (draft.dirty && !confirm("Discard unsaved changes and switch profiles?")) {
-    profile.value = draft.device.role;
-    return;
-  }
-  showFields(state.profiles[profile.value].template);
-});
 rack.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button || saving) return;
   const { action, index } = button.dataset;
   const device = state.config.devices[index];
-  if (action === "power") {
+  if (action === "toggle") {
+    const details = byId(button.getAttribute("aria-controls"));
+    details.hidden = !details.hidden;
+    button.setAttribute("aria-expanded", String(!details.hidden));
+    if (details.hidden) expanded.delete(device.src);
+    else expanded.add(device.src);
+  } else if (action === "power") {
     const devices = [...state.config.devices];
     devices[index] = { ...device, online: !device.online };
     save({ ...state.config, devices }, device.online ? "Device powered off" : "Device powered on");
@@ -548,12 +563,14 @@ byId("open-about").addEventListener("click", async () => {
   try {
     const response = await fetch("/api/version");
     if (!response.ok) throw new Error();
-    const { version, channel, revision, library } = await response.json();
+    const { version, channel, revision, library, catalog } = await response.json();
     installed.textContent = `Version ${version} · ${channel}${revision ? ` · ${revision.slice(0, 7)}` : ""}`;
-    link.textContent = library.slice(0, 7);
-    link.href = `https://github.com/privatecay/device-library/commit/${library}`;
+    link.textContent = catalog.revision.slice(0, 7);
+    link.href = `https://github.com/privatecay/device-library/commit/${catalog.revision}`;
+    byId("engine-library").textContent = `Bundled simulation profiles · ${library.slice(0, 7)}`;
   } catch {
     installed.textContent = "Build details unavailable";
+    byId("engine-library").textContent = "";
     link.textContent = "—";
     link.removeAttribute("href");
   }
@@ -604,22 +621,97 @@ function showPage() {
   window.scrollTo(0, 0);
 }
 
+function showCatalogStatus(status) {
+  const source = { bundled: "Bundled", cached: "Cached", published: "Published" }[status.source];
+  const detail = status.error || (!status.enabled ? "Sync off" : status.checkedAt
+    ? `Checked ${new Date(status.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "");
+  byId("catalog-status").textContent = [source, status.revision.slice(0, 7), detail].filter(Boolean).join(" · ");
+  byId("refresh-library").hidden = !status.enabled;
+}
+
+byId("refresh-library").addEventListener("click", async () => {
+  const button = byId("refresh-library");
+  button.disabled = true;
+  button.textContent = "Refreshing…";
+  try {
+    const response = await fetch("/api/library/refresh", { method: "POST", headers: { "X-Refresh-Library": "1" } });
+    const status = await response.json();
+    if (!response.ok) throw new Error(status.error);
+    showCatalogStatus(status);
+    if (status.revision !== libraryRevision) await loadLibrary();
+    else feedback("Library is up to date");
+  } catch (error) {
+    byId("catalog-status").textContent = error.message || "Refresh failed. Keeping the current library.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Refresh library";
+  }
+});
+
 async function loadLibrary() {
   const catalog = byId("catalog");
-  catalog.textContent = "Loading library…";
+  const request = ++libraryRequest;
+  if (!library) catalog.textContent = "Loading library…";
   try {
     const response = await fetch("/library.json");
     if (!response.ok) throw new Error();
-    const { manufacturers } = await response.json();
+    const { manufacturers, status } = await response.json();
+    if (request !== libraryRequest) return;
+    libraryRevision = status.revision;
+    showCatalogStatus(status);
     library = Object.entries(manufacturers).flatMap(([make, models]) =>
       Object.entries(models).map(([model, entry]) => ({ make, model, ...entry })));
-    options(byId("make"), [["", "All manufacturers"], ...Object.keys(manufacturers).map(make => [make, make])]);
-    const tags = new Set(library.flatMap(item => item.functions));
-    options(byId("function"), [["", "All functions"], ...[...tags].sort().map(tag => [tag, tag])]);
+    function filter(id, label, values) {
+      const select = byId(id);
+      const previous = select.value;
+      options(select, [["", label], ...values.sort().map(value => [value, value])]);
+      if (values.includes(previous)) select.value = previous;
+    }
+    filter("make", "All manufacturers", Object.keys(manufacturers));
+    filter("function", "All functions", [...new Set(library.flatMap(item => item.functions))]);
     renderLibrary();
   } catch {
-    catalog.textContent = "Device library unavailable. Reload to retry.";
+    if (request !== libraryRequest) return;
+    if (!library) catalog.textContent = "Device library unavailable. Reload to retry.";
+    else byId("catalog-status").textContent = "Couldn’t load the updated library. Reload to retry.";
   }
+}
+
+// Render structured specification data as text, never as downloaded markup.
+function specFields(record) {
+  const list = element("div", undefined, "spec-fields");
+  for (const [key, value] of Object.entries(record)) {
+    if (key === "sourceIds") continue;
+    const name = Array.isArray(record) ? `Item ${Number(key) + 1}` :
+      key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^nmea2000$/, "NMEA 2000").replace(/^./, c => c.toUpperCase());
+    const group = value && typeof value === "object" && (!Array.isArray(value) || value.some(v => typeof v === "object"));
+    const quantity = group && typeof value.value === "number" && typeof value.unit === "string" &&
+      Object.keys(value).every(k => ["value", "unit", "operator", "conditions", "sourceIds"].includes(k));
+    if (group && !quantity) {
+      const details = element("details");
+      details.append(element("summary", name), specFields(value));
+      list.append(details);
+    } else {
+      const row = element("div", undefined, "spec-pair");
+      const text = quantity ? `${value.operator ?? ""}${value.value} ${value.unit} ${value.conditions ?? ""}`.trim()
+        : Array.isArray(value) ? value.join(", ") : String(value);
+      row.append(element("span", name), element("span", text === "NA" ? "Not available" : text));
+      list.append(row);
+    }
+  }
+  return list;
+}
+
+function showSpecs(item) {
+  byId("spec-make").textContent = item.make;
+  byId("spec-title").textContent = item.model;
+  byId("spec-link").href = `https://privatecay.github.io/device-library/devices/${item.profile}/`;
+  const content = byId("spec-content");
+  content.replaceChildren(element("p", item.description, "hint"));
+  if (item.specifications !== "NA") content.append(specFields(item.specifications));
+  else content.append(element("p", "Detailed specifications are not available yet.", "hint"));
+  content.scrollTop = 0;
+  byId("specs").showModal();
 }
 
 function renderLibrary() {
@@ -627,8 +719,10 @@ function renderLibrary() {
   const query = byId("search").value.trim().toLowerCase();
   const make = byId("make").value;
   const tag = byId("function").value;
+  const simulatableOnly = byId("simulatable").checked;
   const cards = [];
   for (const item of library) {
+    if (simulatableOnly && !item.simulatable) continue;
     if (make && item.make !== make || tag && !item.functions.includes(tag)) continue;
     const text = [item.make, item.model, item.description, ...item.functions, ...item.protocols, ...item.simulatedPGNs].join(" ");
     if (!text.toLowerCase().includes(query)) continue;
@@ -643,20 +737,32 @@ function renderLibrary() {
       });
       tags.append(filter);
     }
-    const add = element("button", "＋ Add to boat", "install");
-    add.setAttribute("aria-label", `Add ${item.make} ${item.model} to boat`);
-    add.disabled = !state?.profiles[item.profile];
-    add.addEventListener("click", () => openEditor("add", undefined, item.profile));
-    card.append(illustration(item.profile, true), element("p", item.make, "eyebrow"), element("h3", item.model),
+    const specs = element("button", "Specifications");
+    specs.setAttribute("aria-label", `Specifications for ${item.make} ${item.model}`);
+    specs.addEventListener("click", () => showSpecs(item));
+    const actions = element("div", undefined, "actions");
+    actions.append(specs);
+    card.append(illustration(item.profile, item), element("p", item.make, "eyebrow"), element("h3", item.model),
       element("p", item.description, "description"), tags,
-      element("p", item.protocols.join(" · "), "protocol"),
-      element("p", `Simulated PGNs: ${item.simulatedPGNs.join(", ")}`, "pgns"), add);
+      element("p", item.protocols.join(" · "), "protocol"));
+    if (item.simulatable) {
+      card.append(element("p", `Simulation available · PGNs: ${item.simulatedPGNs.join(", ")}`, "pgns available"));
+      const add = element("button", "＋ Add to boat", "install");
+      add.setAttribute("aria-label", `Add ${item.make} ${item.model} to boat`);
+      add.disabled = !state?.profiles[item.profile];
+      add.addEventListener("click", () => openEditor("add", state.profiles[item.profile].template));
+      actions.append(add);
+    } else {
+      card.append(element("p", "Catalog only", "pgns"));
+    }
+    card.append(actions);
     cards.push(card);
   }
+  byId("catalog-count").textContent = `${cards.length} of ${library.length} devices`;
   byId("catalog").replaceChildren(...(cards.length ? cards : [element("p", "No matches. Try a different search or filter.")]));
 }
 
-for (const id of ["make", "function", "search"]) byId(id).addEventListener("input", renderLibrary);
+for (const id of ["make", "function", "search", "simulatable"]) byId(id).addEventListener("input", renderLibrary);
 
 const boatActions = {
   create: "New boat", clone: "Clone boat", rename: "Rename boat", import: "Import boat", delete: "Delete boat",

@@ -10,6 +10,7 @@ if (!image) throw new Error("Pass the tag of a locally built simulator image");
 const id = `nmea-check-${randomUUID().slice(0, 8)}`;
 const env = {
   ...process.env, SIM_IMAGE: image, LAB_NETWORK: id,
+  SIM_CATALOG_SYNC: "off",
   SIM_DATA: "smoke-data", SIGNALK_DATA: "smoke-data", SIM_USER: "1000:1000",
   SIM_HTTP_BIND: "127.0.0.1:", SIGNALK_HTTP_BIND: "127.0.0.1:",
 };

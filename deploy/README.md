@@ -33,6 +33,16 @@ publish the unauthenticated RAW stream or the manager to the internet.
 
 ## Updates
 
+**Catalog:** After GitHub Pages publishes the Device Library feed, the lab
+refreshes at startup, every six hours, or from **Device library → Refresh
+library**. The last good snapshot, including artwork, lives in
+`/data/lab-catalog.json`. This is a replaceable cache, separate from your boats.
+For offline-only installations, set `SIM_CATALOG_SYNC=off` in `.env` with
+the shipped Compose file, or add `SIM_CATALOG_SYNC: "off"` under the
+simulator service's `environment` in a custom Compose project. Recreate
+the container for environment changes to take effect.
+
+**Simulator and engine:**
 Run updates **on the Docker host**, in the installation directory. The
 default `:latest` tracks stable releases. To freeze a version, set
 `SIM_IMAGE=ghcr.io/privatecay/marine-instrument-lab:X.Y.Z` in `.env` using

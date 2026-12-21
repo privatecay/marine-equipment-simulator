@@ -19,7 +19,7 @@ describe("virtual devices", () => {
     }
   });
 
-  it("reports the scenario samples on the helm without overwriting the boat's saved values", () => {
+  it("reports live scenario samples without overwriting the boat's saved values", () => {
     const config = defaultConfig();
     const saved = structuredClone(config);
     const bus = new DeviceBus(config, () => true, 0);

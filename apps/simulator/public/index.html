@@ -21,14 +21,6 @@
         <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
       </symbol>
       <symbol id="pulse-icon" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
-      <symbol id="depth-icon" viewBox="0 0 24 24"><path d="M3 3h18c-2 6-16 6-18 0Zm4 7q5 4 10 0m-7 5q2 2 4 0M2 21q2 1 5-1 5 3 10 0 3 2 5 1"/></symbol>
-      <symbol id="temp-icon" viewBox="0 0 24 24"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0Zm3-5v7"/></symbol>
-      <symbol id="battery-icon" viewBox="0 0 24 24"><path d="M2 7h20v13H2zM5 4h3m8 0h3M5 13h4m-2-2v4m8-2h4"/></symbol>
-      <symbol id="waypoint-icon" viewBox="0 0 24 24"><path d="M6 19h11a4 4 0 0 0 0-8H7a3 3 0 0 1 0-6h10"/><circle cx="19" cy="5" r="2"/><circle cx="4" cy="19" r="2"/></symbol>
-      <symbol id="bearing-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m17 7-3 7-7 3 3-7Z"/></symbol>
-      <symbol id="prop-icon" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="2.5"/><path d="M10 10Q4-1 14 2q6 1 0 8m.5 2q12 0 5 8-4 4-7-5.5M10 11q-12 1-5 9 4 4 7-5.5"/>
-      </symbol>
     </svg>
     <header class="mast">
       <div class="wrap mast-inner">
@@ -57,17 +49,13 @@
           </button>
           <label class="scenario">Scenario<select id="scenario" aria-describedby="overlay" disabled></select></label>
         </div>
-        <section id="helm" aria-label="Instrument dashboard"></section>
         <p id="overlay"></p>
         <section id="rack" aria-labelledby="bank-title">
           <div class="section-head">
-            <div><h2 id="bank-title">Instruments <span id="total"></span></h2>
-              <p class="hint"><span id="online">—</span> online</p>
+            <div class="instrument-count"><h2 id="bank-title">Instruments</h2>
+              <p class="hint"><span id="online">—</span> of <span id="total">—</span> online</p>
             </div>
-            <a class="button" href="#library">Browse library</a>
-            <button id="add" class="primary" type="button" disabled>
-              <span aria-hidden="true">＋</span> Add device
-            </button>
+            <a id="add" class="button primary" href="#library"><span aria-hidden="true">＋</span> Add from Library</a>
           </div>
           <ul id="devices" aria-label="Simulated devices"></ul>
           <p class="panel empty" id="empty">Connecting to simulator…</p>
@@ -75,13 +63,19 @@
       </div>
       <section id="library" hidden>
         <div class="section-head">
-          <div><h2>Device library</h2><p class="hint">Simulated profiles · Adding to <strong id="destination"></strong></p></div>
+          <div><h2>Device library</h2><p class="hint">Adding to <strong id="destination"></strong></p></div>
           <a href="#simulator" class="button">View boat</a>
         </div>
         <div class="filters">
           <input type="search" id="search" aria-label="Search library" placeholder="Search models, functions or PGNs">
           <select id="make" aria-label="Manufacturer"></select>
           <select id="function" aria-label="Function"></select>
+          <label class="available-filter"><input type="checkbox" id="simulatable"> Simulatable only</label>
+        </div>
+        <div class="catalog-tools">
+          <span id="catalog-count"></span>
+          <span id="catalog-status" role="status"></span>
+          <button type="button" id="refresh-library" hidden>Refresh library</button>
         </div>
         <div id="catalog"></div>
       </section>
@@ -104,6 +98,7 @@
         <h2 id="about-title">About &amp; updates</h2>
         <p id="installed"></p>
         <p>Device Library · <a id="library-commit" target="_blank" rel="noreferrer"></a></p>
+        <p id="engine-library" class="hint"></p>
       </div>
       <div class="dialog-head">
         <button id="check-updates" type="button">Check for updates</button>
@@ -114,6 +109,20 @@
         </div>
       </div>
       <form method="dialog" class="dialog-foot"><button>Close</button></form>
+    </dialog>
+
+    <dialog id="specs" aria-labelledby="spec-title">
+      <div class="dialog-head">
+        <p id="spec-make" class="eyebrow"></p>
+        <h2 id="spec-title"></h2>
+      </div>
+      <div id="spec-content"></div>
+      <form method="dialog" class="dialog-foot">
+        <div class="actions">
+          <a id="spec-link" target="_blank" rel="noreferrer">Full entry &amp; sources ↗</a>
+          <button>Close</button>
+        </div>
+      </form>
     </dialog>
 
     <dialog id="network" aria-labelledby="traffic-title" class="traffic">
@@ -155,7 +164,6 @@
           <h2 id="editor-title"></h2>
         </div>
         <fieldset id="controls">
-          <label id="choose">Profile<select id="profile"></select></label>
           <div id="fields"></div>
         </fieldset>
         <div class="dialog-foot">

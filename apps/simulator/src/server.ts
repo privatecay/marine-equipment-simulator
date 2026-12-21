@@ -8,7 +8,7 @@ import {
   DeviceBus, profiles, scenarios, startGateway, validateConfig, type BusConfig,
 } from "@privatecay/nmea-sim";
 import { active, changeBoat, loadFleet, updateActive, type BoatAction, type Fleet } from "./boats.js";
-import { artwork, images, library } from "./library.js";
+import { startCatalog } from "./catalog-sync.js";
 import { build, isNewer, releaseChecker } from "./version.js";
 
 interface Settings {
@@ -17,13 +17,13 @@ interface Settings {
   host?: string;
   httpPort?: number;
   tcpPort?: number;
+  catalogFetch?: typeof fetch;
 }
 
 const assets = new Map([
   ["/", "text/html"],
   ["/style.css", "text/css"],
   ["/app.js", "text/javascript"],
-  ["/helm.js", "text/javascript"],
   ["/instruments.svg", "image/svg+xml"],
 ]);
 
@@ -45,7 +45,7 @@ async function readState(req: IncomingMessage): Promise<Change> {
   return next;
 }
 
-export async function startSimulator({ directory, password, host = "0.0.0.0", httpPort = 8080, tcpPort = 2223 }: Settings) {
+export async function startSimulator({ directory, password, host = "0.0.0.0", httpPort = 8080, tcpPort = 2223, catalogFetch }: Settings) {
   if (password !== undefined && password.length < 12) throw new Error("Set a simulator password of at least 12 characters");
   const auth = password === undefined ? null : Buffer.from(`Basic ${Buffer.from(`admin:${password}`).toString("base64")}`);
   mkdirSync(directory, { recursive: true });
@@ -77,6 +77,8 @@ export async function startSimulator({ directory, password, host = "0.0.0.0", ht
   }, host);
 
   const latestRelease = releaseChecker();
+  const catalog = startCatalog(directory, catalogFetch);
+  let nextRefresh = 0;
   const server = createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -94,7 +96,7 @@ export async function startSimulator({ directory, password, host = "0.0.0.0", ht
         return json(401, { error: "Sign in as admin" });
       }
     }
-    if (path === "/api/version" && req.method === "GET") return json(200, build);
+    if (path === "/api/version" && req.method === "GET") return json(200, { ...build, catalog: catalog.status });
     if (path === "/api/updates" && req.method === "POST") {
       if (req.headers["sec-fetch-site"] === "cross-site" || req.headers["x-check-updates"] !== "1") {
         return json(403, { error: "Expected a same-origin update check." });
@@ -106,11 +108,22 @@ export async function startSimulator({ directory, password, host = "0.0.0.0", ht
         return json(503, { error: "Release information unavailable." });
       }
     }
-    if (path === "/library.json" && req.method === "GET") return json(200, library);
-    const image = images.get(path);
+    if (path === "/api/library/refresh" && req.method === "POST") {
+      if (req.headers["sec-fetch-site"] === "cross-site" || req.headers["x-refresh-library"] !== "1") {
+        return json(403, { error: "Expected a same-origin library refresh." });
+      }
+      if (!catalogFetch) return json(403, { error: "Library sync is disabled." });
+      if (Date.now() < nextRefresh) return json(429, { error: "Please wait a few seconds before refreshing again." });
+      nextRefresh = Date.now() + 10_000;
+      return json(await catalog.refresh() ? 200 : 503, catalog.status);
+    }
+    if (path === "/library.json" && req.method === "GET") {
+      return json(200, { ...catalog.current.library, status: catalog.status });
+    }
+    const image = catalog.current.images.get(path);
     if (image && req.method === "GET") {
-      res.writeHead(200, { "Content-Type": "image/svg+xml", "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'" });
-      return res.end(image);
+      res.writeHead(200, { "Content-Type": image.type, "Content-Security-Policy": "sandbox; default-src 'none'" });
+      return res.end(image.body);
     }
     const asset = assets.get(path);
     if (asset && req.method === "GET") {
@@ -153,14 +166,15 @@ export async function startSimulator({ directory, password, host = "0.0.0.0", ht
     json(200, {
       revision: state.revision, activeBoat: state.activeBoat,
       boats: state.boats.map(({ id, name }) => ({ id, name })), config: active(state).config,
-      profiles, scenarios, artwork, liveReadings: bus.liveReadings, clients: gateway.clients, recent: gateway.recent,
+      profiles, scenarios, artwork: catalog.current.artwork, catalog: catalog.status,
+      liveReadings: bus.liveReadings, clients: gateway.clients, recent: gateway.recent,
     });
   });
   try {
     server.listen(httpPort, host);
     await once(server, "listening");
   } catch (error) {
-    await gateway.close();
+    await Promise.all([gateway.close(), catalog.close()]);
     throw error;
   }
   const timer = setInterval(() => gateway.send(bus.tick()), 50);
@@ -174,7 +188,7 @@ export async function startSimulator({ directory, password, host = "0.0.0.0", ht
       // request. Give active requests time to finish, then close remaining sockets.
       const drain = setTimeout(() => server.closeAllConnections(), 2000);
       try {
-        await Promise.all([gateway.close(), httpClosed]);
+        await Promise.all([gateway.close(), httpClosed, catalog.close()]);
       } finally {
         clearTimeout(drain);
       }

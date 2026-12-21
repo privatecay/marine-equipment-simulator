@@ -14,8 +14,9 @@ your apps and dashboards from shore.
 ## Get started
 
 For a server, NAS or Raspberry Pi, use the [standalone Docker installation](deploy/README.md).
-The image includes the simulator, engine, and a tested Device Library snapshot.
-Use **About & updates** in the footer to see the build and library commit offline.
+The image includes the simulator, engine, and an offline Device Library snapshot.
+Use **About & updates** in the footer to see the running build, active catalog
+and bundled simulation profile revisions.
 **Check for updates** is optional: it asks GitHub for the latest stable release,
 caches successful results for an hour and never installs anything.
 
@@ -34,22 +35,22 @@ the simulator and the data stream.
 1. **My boats** → **Clone** starts with a copy of the active boat. **New boat**
    starts empty. Both activate the new boat immediately, including for other
    users and TCP clients connected to the same simulator.
-2. **Device library** lists only models the lab can simulate. Filter by
-   manufacturer or function, or search for a model or PGN. **Add to boat**
-   opens the editor. Set the baseline readings,
-   power, timing and identity, then choose **Add device**. Multiple copies of a
-   model get independent identities and settings.
-3. **Simulator** shows up to seven measurements from powered instruments,
-   preferring the lowest instance for each measurement. Tap a reading to edit its
-   source. The helm shows simulated samples, with depth in feet and temperature
-   in °F. The editor uses metres and °C. A dash means no sample is available.
-   Use the pulse button to see recent network traffic.
+2. In **Simulator**, choose **Add from Library**. The library also lists
+   **Catalog only** equipment for reference. Open **Specifications** to browse
+   its details, or select **Simulatable only** to hide it. Filter by manufacturer or
+   function, or search for a model or PGN. Choose **Add to boat** on a model
+   to review its readings, power, timing and identity. Confirm **Add to boat**
+   to return to the simulator. Each copy gets its own identity and settings.
+3. Expand an instrument row to see readings, edit, duplicate or remove it.
+   Power switches work with the rows closed. **Gentle fluctuations** shows
+   live readings on powered instruments. Other scenarios can change transmitted
+   values while the rows show saved settings. Use the pulse button to see
+   recent network traffic.
 4. Toggle instruments on or off in the list or choose a scenario. Switch
    channels are numbered; the simulator does not assume what is wired to
    them. Channel scenarios affect switch instance 0. Each boat
    saves its own settings and scenario, not the momentary fluctuations. Activating
-   a boat restarts its scenario clock. The gauge color bands are illustrative,
-   not manufacturer operating limits.
+   a boat restarts its scenario clock.
 5. **My boats** → **Export** downloads just the active boat as versioned JSON.
    Review model names and serial numbers before sharing. **Import** saves a new
    boat; enter a different name if the original already exists.
@@ -60,6 +61,24 @@ by default, or in `SIM_DATA_DIR`. Existing single configurations appear as
 older versions cannot read the multi-boat file. Restore the backup to roll back.
 Do not expose the manager or RAW stream to the public internet.
 
+## Device Library updates
+
+On startup and every six hours the simulator checks the public
+[Device Library feed](https://privatecay.github.io/device-library/lab-catalog.json)
+in the background. **Refresh library** checks immediately. Only the simulator
+host contacts Pages; it sends no boat data. Catalog descriptions, specifications
+and approved illustrations can update without a new Docker image.
+
+The last validated snapshot (`lab-catalog.json` in the data directory) remains
+available offline. A missing or invalid cache falls back to the bundled catalog.
+Set `SIM_CATALOG_SYNC=off` to disable automatic and manual catalog downloads.
+This is independent of checking for new application releases.
+
+Only the installed engine can simulate devices. A model needs a supported
+profile ID, matching simulation definition and the same simulated PGNs.
+New or incompatible profiles are **Catalog only** until the engine supports
+them. Refreshing never changes boat settings or executes downloaded code.
+
 ## Development
 
 The simulator UI and server are in `apps/simulator`. The reusable TypeScript
@@ -67,11 +86,12 @@ engine in `packages/nmea-sim` uses CANboatJS. Both packages share one
 [Device Library](https://github.com/privatecay/device-library) pin in `pnpm-workspace.yaml`.
 For new equipment, follow the library's
 [equipment checklist](https://github.com/privatecay/device-library/blob/main/EQUIPMENT_SPEC.md).
-The catalog, editable fields and artwork are loaded locally. Approved front
+The pin provides simulation definitions and the offline fallback. Approved front
 views appear on instruments, with alternate views in the library where available.
 The bundled sprite remains the fallback. Catalog-only devices stay off the bus.
 
-[Device Library update](.github/workflows/library.yml) checks every six hours
+[Device Library update](.github/workflows/library.yml) updates that build-time
+pin separately from live catalog sync. It checks every six hours
 and on manual dispatch. Once the library's Pages workflow succeeds on its
 current `main`, it opens or refreshes one review PR. Follow the compatibility
 run linked there before merging. This requires GitHub Actions to be allowed
