@@ -1,0 +1,37 @@
+name: Simulator checks
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install -g pnpm@12.26.0
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm test
+      - run: sh scripts/test-simulator-update.sh
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm test:e2e
+      - name: Exercise standalone container, persistence and Signal K
+        run: |
+          docker build -f deploy/simulator/Dockerfile -t marine-instrument-lab:check .
+          node scripts/smoke-simulator.mjs marine-instrument-lab:check

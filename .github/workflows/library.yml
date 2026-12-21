@@ -1,0 +1,75 @@
+name: Device Library update
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+concurrency: device-library-update
+permissions:
+  contents: read
+
+jobs:
+  propose:
+    if: github.ref == 'refs/heads/main' && github.repository == 'privatecay/marine-instrument-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+    outputs:
+      revision: ${{ steps.pr.outputs.pull-request-head-sha }}
+      operation: ${{ steps.pr.outputs.pull-request-operation }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Only propose a tested, published catalog at the tip of main
+        id: catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo=repos/privatecay/device-library
+          sha=$(gh api "$repo/commits/main" --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          if [[ $(<pnpm-workspace.yaml) == *"device-library/tar.gz/$sha"* ]]; then exit 0; fi
+          runs="$repo/actions/workflows/pages.yml/runs?branch=main&head_sha=$sha&status=success"
+          published=$(gh api "$runs" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')
+          if [[ "$published" -gt 0 ]]; then
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v6
+        if: steps.catalog.outputs.sha
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Refresh the pin and lockfile without running dependency scripts
+        if: steps.catalog.outputs.sha
+        env:
+          SHA: ${{ steps.catalog.outputs.sha }}
+        run: |
+          npm install -g pnpm@12.26.0
+          node scripts/update-library.mjs "$SHA"
+      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8
+        id: pr
+        if: steps.catalog.outputs.sha
+        with:
+          branch: automation/device-library
+          add-paths: |
+            pnpm-workspace.yaml
+            pnpm-lock.yaml
+          title: Update Device Library
+          commit-message: Update Device Library to ${{ steps.catalog.outputs.sha }}
+          body: |
+            [Device Library revision](https://github.com/privatecay/device-library/commit/${{ steps.catalog.outputs.sha }})
+
+            Review simulation and artwork changes. Check the [compatibility run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) before merging.
+
+  # A PR opened with GITHUB_TOKEN may not trigger pull_request checks.
+  verify:
+    needs: propose
+    if: needs.propose.outputs.operation == 'created' || needs.propose.outputs.operation == 'updated'
+    uses: ./.github/workflows/verify.yml
+    with:
+      revision: ${{ needs.propose.outputs.revision }}

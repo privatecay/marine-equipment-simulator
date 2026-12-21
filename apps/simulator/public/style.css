@@ -171,6 +171,8 @@ input:user-invalid { border-color: var(--red); }
 }
 .device-head { padding: .9rem 1rem; }
 .instrument { width: 4.7rem; flex: none; }
+img.instrument { display: block; object-fit: contain; }
+.device-head img.instrument { height: 3.5rem; }
 .device-meta { color: var(--muted); font-size: .8rem; margin-top: .2rem; overflow-wrap: anywhere; }
 .power { margin-left: auto; display: flex; gap: .55rem; align-items: center; background: var(--deep); }
 .power::before {
@@ -215,6 +217,11 @@ input:user-invalid { border-color: var(--red); }
 .actions { gap: .5rem; flex-wrap: wrap; }
 .device-foot button { background: transparent; border-color: transparent; padding: .35rem .5rem; font-size: .85rem; }
 footer { padding-block: 2rem; flex-wrap: wrap; }
+#open-about { color: var(--muted); font-size: .85rem; }
+#about { width: min(28rem, 95vw); }
+#about a { color: var(--aqua); text-decoration: underline; text-underline-offset: .2em; }
+#installed, #about .actions { margin-top: 1rem; }
+#about .actions { font-size: .9rem; justify-content: space-between; }
 
 /* Library and boats */
 .filters, #catalog, #fleet { display: grid; gap: 1rem; }
@@ -222,6 +229,9 @@ footer { padding-block: 2rem; flex-wrap: wrap; }
 #catalog { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }
 .product { display: flex; flex-direction: column; padding: 1.2rem; }
 .product .instrument { width: 100%; height: 9rem; margin: .5rem auto 1.25rem; }
+.view-picker { display: flex; justify-content: center; gap: .4rem; flex-wrap: wrap; margin: -.5rem auto 1rem; }
+.view-picker button { font-size: .8rem; min-height: 34px; padding: .25rem .6rem; }
+.view-picker [aria-pressed="true"] { color: var(--aqua); border-color: currentColor; }
 .product h3 { font-size: 1.35rem; }
 .product .description { font-size: .92rem; margin-top: .5rem; color: var(--muted); }
 .tags { display: flex; gap: .35rem; flex-wrap: wrap; margin: 1rem 0 1.3rem; }

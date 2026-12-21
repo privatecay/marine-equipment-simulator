@@ -2,6 +2,9 @@ packages:
   - "packages/*"
   - "apps/*"
 
+catalog:
+  "@privatecay/device-library": https://codeload.github.com/privatecay/device-library/tar.gz/782340685e36ec0fe17e2c0fffeb2f67777b7497
+
 allowBuilds:
   "@canboat/canboatjs": true
   "@serialport/bindings-cpp": false

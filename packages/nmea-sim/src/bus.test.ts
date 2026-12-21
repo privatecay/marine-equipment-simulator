@@ -1,10 +1,24 @@
 import { FromPgn } from "@canboat/canboatjs";
+import { catalog, simulations } from "@privatecay/device-library";
 import { describe, expect, it } from "vitest";
 import { defaultConfig, DeviceBus, parseYdwgLine, profiles, splitFactoryInstruments, validateConfig } from "./index.js";
 
 const decode = (lines: string[]) => lines.map(line => parseYdwgLine(line)!);
 
 describe("virtual devices", () => {
+  it("emits the advertised PGNs for every library simulation with valid defaults", () => {
+    const models = Object.values(catalog.manufacturers).flatMap(make => Object.values(make));
+    const simulated = models.filter(model => model.simulatedPGNs.length);
+    const roles = simulated.map(model => model.profile).sort();
+    expect(roles).toEqual(Object.keys(simulations).sort());
+    expect(roles).toEqual(Object.keys(profiles).filter(role => role !== "environment").sort());
+    for (const { profile, simulatedPGNs } of simulated) {
+      const device = profiles[profile]!.template;
+      const bus = new DeviceBus({ scenario: "normal", devices: [device] }, () => true, 0);
+      expect(new Set(decode(bus.tick(0)).map(frame => frame.pgn)), profile).toEqual(new Set(simulatedPGNs));
+    }
+  });
+
   it("reports the scenario samples on the helm without overwriting the boat's saved values", () => {
     const config = defaultConfig();
     const saved = structuredClone(config);

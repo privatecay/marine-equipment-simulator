@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.0.0",
-    "pnpm": ">=10.0.0"
+    "node": ">=24.0.0",
+    "pnpm": ">=12.26.0"
   },
   "scripts": {
     "build": "pnpm build:simulator",
@@ -15,6 +15,7 @@
     "dev:simulator": "pnpm dev",
     "test": "vitest run",
     "test:e2e": "pnpm build && playwright test",
+    "library:update": "node scripts/update-library.mjs",
     "release:simulator": "node scripts/release-simulator.mjs"
   },
   "devDependencies": {

@@ -1,4 +1,3 @@
-import { catalog } from "@privatecay/device-library";
 import { timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -9,6 +8,8 @@ import {
   DeviceBus, profiles, scenarios, startGateway, validateConfig, type BusConfig,
 } from "@privatecay/nmea-sim";
 import { active, changeBoat, loadFleet, updateActive, type BoatAction, type Fleet } from "./boats.js";
+import { artwork, images, library } from "./library.js";
+import { build, isNewer, releaseChecker } from "./version.js";
 
 interface Settings {
   directory: string;
@@ -25,14 +26,6 @@ const assets = new Map([
   ["/helm.js", "text/javascript"],
   ["/instruments.svg", "image/svg+xml"],
 ]);
-
-// The shared catalog can include equipment with no simulated sender.
-const library: typeof catalog = { version: catalog.version, manufacturers: Object.create(null) };
-for (const [make, models] of Object.entries(catalog.manufacturers)) {
-  const supported = Object.entries(models).filter(([, device]) =>
-    device.simulatedPGNs.length && Object.hasOwn(profiles, device.profile));
-  if (supported.length) library.manufacturers[make] = Object.fromEntries(supported);
-}
 
 type Change = { revision: number } & ({ config: BusConfig } | { boat: BoatAction });
 
@@ -83,6 +76,7 @@ export async function startSimulator({ directory, password, host = "0.0.0.0", ht
     command: (bank, changes) => bus.command(bank, changes),
   }, host);
 
+  const latestRelease = releaseChecker();
   const server = createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -100,7 +94,24 @@ export async function startSimulator({ directory, password, host = "0.0.0.0", ht
         return json(401, { error: "Sign in as admin" });
       }
     }
+    if (path === "/api/version" && req.method === "GET") return json(200, build);
+    if (path === "/api/updates" && req.method === "POST") {
+      if (req.headers["sec-fetch-site"] === "cross-site" || req.headers["x-check-updates"] !== "1") {
+        return json(403, { error: "Expected a same-origin update check." });
+      }
+      try {
+        const latest = await latestRelease();
+        return json(200, { latest, newer: latest !== null && isNewer(latest, build.version) });
+      } catch {
+        return json(503, { error: "Release information unavailable." });
+      }
+    }
     if (path === "/library.json" && req.method === "GET") return json(200, library);
+    const image = images.get(path);
+    if (image && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "image/svg+xml", "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'" });
+      return res.end(image);
+    }
     const asset = assets.get(path);
     if (asset && req.method === "GET") {
       try {
@@ -142,7 +153,7 @@ export async function startSimulator({ directory, password, host = "0.0.0.0", ht
     json(200, {
       revision: state.revision, activeBoat: state.activeBoat,
       boats: state.boats.map(({ id, name }) => ({ id, name })), config: active(state).config,
-      profiles, scenarios, liveReadings: bus.liveReadings, clients: gateway.clients, recent: gateway.recent,
+      profiles, scenarios, artwork, liveReadings: bus.liveReadings, clients: gateway.clients, recent: gateway.recent,
     });
   });
   try {

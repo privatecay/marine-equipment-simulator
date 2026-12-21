@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -59,6 +59,11 @@ writeFileSync(join(env.SIGNALK_DATA, "settings.json"), JSON.stringify({
     } }],
   }],
 }));
+// Linux runners need not share either container's UID. Only these disposable
+// mounts are writable; mkdtemp keeps their parent private to the runner.
+chmodSync(env.SIM_DATA, 0o777);
+chmodSync(env.SIGNALK_DATA, 0o777);
+chmodSync(join(env.SIGNALK_DATA, "settings.json"), 0o666);
 
 docker("network", "create", id);
 try {

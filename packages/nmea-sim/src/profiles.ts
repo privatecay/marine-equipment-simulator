@@ -32,11 +32,6 @@ type Profile = Omit<Simulation, "defaults"> & { template: Device };
 // The catalog defines the product. These synthetic identities belong to the lab.
 function profile(role: string, src: number, uniqueNumber: number, serialCode = "LAB-" + src): Profile {
   const { defaults, ...definition } = simulations[role]!;
-  // Older catalog pins name loads from a specific boat, not the switch outputs.
-  if (role === "switch") {
-    definition.fields = Object.fromEntries(Object.entries(definition.fields).map(([key, field]) =>
-      [key, { ...field, label: `Channel ${key.slice(2)}` }]));
-  }
   return {
     ...definition,
     template: { ...structuredClone(defaults), role, src, uniqueNumber, serialCode, instance: 0, periodMs: 1000, online: true },

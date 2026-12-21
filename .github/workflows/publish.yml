@@ -1,0 +1,72 @@
+name: Publish simulator
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+    with:
+      revision: ${{ github.sha }}
+
+  publish:
+    needs: verify
+    if: github.repository == 'privatecay/marine-instrument-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: simulator-publish-${{ github.ref_type }}
+    permissions:
+      contents: write
+      packages: write
+    env:
+      IMAGE: ghcr.io/privatecay/marine-instrument-lab
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish edge only if this is still main
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            node scripts/release-simulator.mjs "$IMAGE" edge --push
+          fi
+      - name: Publish a new stable version, latest and installer assets
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          version=${GITHUB_REF_NAME#v}
+          [[ "$version" == "$(node -p "require('./package.json').version")" ]] || exit 1
+          latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          if [[ -n "$latest" ]]; then
+            node --input-type=module -e 'import {isNewer} from "./apps/simulator/src/version.ts";
+              if (!isNewer(process.argv[1], process.argv[2])) throw new Error("Release must advance stable");' "$version" "${latest#v}"
+          fi
+          if result=$(docker buildx imagetools inspect "$IMAGE:$version" 2>&1); then
+            echo "Refusing to overwrite $IMAGE:$version"; exit 1
+          elif [[ "$result" != *"not found"* && "$result" != *"manifest unknown"* ]]; then
+            echo "$result"; exit 1
+          fi
+          node scripts/release-simulator.mjs "$IMAGE" "$version" --push
+          docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$version"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --latest \
+            deploy/simulator/docker-compose.yml deploy/simulator/update.sh deploy/simulator/UPDATE.md

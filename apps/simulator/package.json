@@ -5,7 +5,7 @@
   "type": "module",
   "dependencies": {
     "@privatecay/nmea-sim": "workspace:*",
-    "@privatecay/device-library": "https://codeload.github.com/privatecay/device-library/tar.gz/305ff49b53a4c18e05efb51f91ecda4164a24a62"
+    "@privatecay/device-library": "catalog:"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

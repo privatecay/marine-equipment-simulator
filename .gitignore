@@ -11,4 +11,5 @@ devices.json
 admin-password.txt
 apps/simulator/data/
 deploy/*/data/
+.simulator-updates/
 docker-compose.override.yml

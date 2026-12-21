@@ -23,6 +23,11 @@ RUN node --input-type=module -e 'import "./apps/simulator/dist/server.js"'
 FROM ${NODE_IMAGE}
 WORKDIR /lab
 COPY --from=runtime-deps /lab/ ./
+ARG SIM_CHANNEL=local
+ARG SIM_REVISION
+LABEL org.opencontainers.image.source="https://github.com/privatecay/marine-instrument-lab" \
+      org.opencontainers.image.revision="${SIM_REVISION}"
+ENV SIM_CHANNEL=${SIM_CHANNEL} SIM_REVISION=${SIM_REVISION}
 ENV NODE_ENV=production SIM_DATA_DIR=/data SIM_HOST=0.0.0.0
 EXPOSE 8080 2223
 USER node

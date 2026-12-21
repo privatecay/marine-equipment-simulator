@@ -38,7 +38,27 @@ async function loadArtwork() {
   document.querySelector(".symbols").append(...sprite.querySelectorAll("svg > defs, svg > symbol"));
 }
 
-function illustration(role) {
+function illustration(role, gallery = false) {
+  const views = state?.artwork?.[role] ?? [];
+  if (views.includes("front")) {
+    const image = element("img", undefined, "instrument");
+    image.alt = "";
+    image.src = `/art/${role}/front.svg`;
+    if (!gallery || views.length === 1) return image;
+    const group = element("div");
+    const controls = element("div", undefined, "view-picker");
+    for (const view of views) {
+      const button = element("button", view[0].toUpperCase() + view.slice(1));
+      button.setAttribute("aria-pressed", String(view === "front"));
+      button.addEventListener("click", () => {
+        image.src = `/art/${role}/${view}.svg`;
+        for (const option of controls.children) option.setAttribute("aria-pressed", String(option === button));
+      });
+      controls.append(button);
+    }
+    group.append(image, controls);
+    return group;
+  }
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 200 120");
@@ -520,6 +540,42 @@ rack.addEventListener("click", (event) => {
 scenario.addEventListener("change", () => {
   save({ ...state.config, scenario: scenario.value }, "Scenario updated");
 });
+byId("open-about").addEventListener("click", async () => {
+  byId("about").showModal();
+  const installed = byId("installed");
+  const link = byId("library-commit");
+  installed.textContent = "Loading build details…";
+  try {
+    const response = await fetch("/api/version");
+    if (!response.ok) throw new Error();
+    const { version, channel, revision, library } = await response.json();
+    installed.textContent = `Version ${version} · ${channel}${revision ? ` · ${revision.slice(0, 7)}` : ""}`;
+    link.textContent = library.slice(0, 7);
+    link.href = `https://github.com/privatecay/device-library/commit/${library}`;
+  } catch {
+    installed.textContent = "Build details unavailable";
+    link.textContent = "—";
+    link.removeAttribute("href");
+  }
+});
+byId("check-updates").addEventListener("click", async () => {
+  const button = byId("check-updates");
+  const status = byId("release-status");
+  button.disabled = true;
+  status.textContent = "Checking GitHub…";
+  try {
+    const response = await fetch("/api/updates", { method: "POST", headers: { "X-Check-Updates": "1" } });
+    if (!response.ok) throw new Error();
+    const { latest, newer } = await response.json();
+    status.textContent = !latest ? "No stable releases published yet."
+      : newer ? `Version ${latest} is available. Update on the simulator host.`
+      : `No newer stable release. Latest stable: ${latest}.`;
+  } catch {
+    status.textContent = "Couldn’t check GitHub. You can keep using the simulator offline.";
+  } finally {
+    button.disabled = false;
+  }
+});
 byId("traffic").addEventListener("click", () => {
   byId("network").showModal();
   if (state) renderTraffic(state.recent);
@@ -591,7 +647,7 @@ function renderLibrary() {
     add.setAttribute("aria-label", `Add ${item.make} ${item.model} to boat`);
     add.disabled = !state?.profiles[item.profile];
     add.addEventListener("click", () => openEditor("add", undefined, item.profile));
-    card.append(illustration(item.profile), element("p", item.make, "eyebrow"), element("h3", item.model),
+    card.append(illustration(item.profile, true), element("p", item.make, "eyebrow"), element("h3", item.model),
       element("p", item.description, "description"), tags,
       element("p", item.protocols.join(" · "), "protocol"),
       element("p", `Simulated PGNs: ${item.simulatedPGNs.join(", ")}`, "pgns"), add);

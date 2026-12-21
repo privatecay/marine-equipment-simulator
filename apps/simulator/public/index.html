@@ -93,8 +93,28 @@
         </div>
         <div id="fleet"></div>
       </section>
-      <footer>Simulated data only <span id="revision"></span></footer>
+      <footer>Simulated data only <span id="revision"></span>
+        <button id="open-about" type="button">About &amp; updates</button>
+      </footer>
     </main>
+
+    <dialog id="about" aria-labelledby="about-title">
+      <div class="dialog-head">
+        <p class="eyebrow">Marine Instrument Lab</p>
+        <h2 id="about-title">About &amp; updates</h2>
+        <p id="installed"></p>
+        <p>Device Library · <a id="library-commit" target="_blank" rel="noreferrer"></a></p>
+      </div>
+      <div class="dialog-head">
+        <button id="check-updates" type="button">Check for updates</button>
+        <p id="release-status" class="hint" role="status">Checks GitHub for a stable release. Updates are installed on the host.</p>
+        <div class="actions">
+          <a href="https://github.com/privatecay/marine-instrument-lab/releases/latest" target="_blank" rel="noreferrer">Release notes</a>
+          <a href="https://github.com/privatecay/marine-instrument-lab/tree/main/deploy#updates" target="_blank" rel="noreferrer">Update instructions</a>
+        </div>
+      </div>
+      <form method="dialog" class="dialog-foot"><button>Close</button></form>
+    </dialog>
 
     <dialog id="network" aria-labelledby="traffic-title" class="traffic">
           <div class="section-head">

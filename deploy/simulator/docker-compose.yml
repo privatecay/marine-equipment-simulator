@@ -1,6 +1,7 @@
 services:
   nmea-simulator:
-    image: ${SIM_IMAGE:-marine-instrument-lab:local}
+    image: ${SIM_IMAGE:-ghcr.io/privatecay/marine-instrument-lab:latest}
+    user: ${SIM_USER:-1000:1000}
     restart: unless-stopped
     init: true
     read_only: true

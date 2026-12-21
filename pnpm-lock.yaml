@@ -4,6 +4,12 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    '@privatecay/device-library':
+      specifier: https://codeload.github.com/privatecay/device-library/tar.gz/782340685e36ec0fe17e2c0fffeb2f67777b7497
+      version: https://codeload.github.com/privatecay/device-library/tar.gz/782340685e36ec0fe17e2c0fffeb2f67777b7497
+
 importers:
 
   .:
@@ -24,8 +30,8 @@ importers:
   apps/simulator:
     dependencies:
       '@privatecay/device-library':
-        specifier: https://codeload.github.com/privatecay/device-library/tar.gz/305ff49b53a4c18e05efb51f91ecda4164a24a62
-        version: https://codeload.github.com/privatecay/device-library/tar.gz/305ff49b53a4c18e05efb51f91ecda4164a24a62
+        specifier: 'catalog:'
+        version: https://codeload.github.com/privatecay/device-library/tar.gz/782340685e36ec0fe17e2c0fffeb2f67777b7497
       '@privatecay/nmea-sim':
         specifier: workspace:*
         version: link:../../packages/nmea-sim
@@ -36,8 +42,8 @@ importers:
         specifier: 3.20.0
         version: 3.20.0
       '@privatecay/device-library':
-        specifier: https://codeload.github.com/privatecay/device-library/tar.gz/305ff49b53a4c18e05efb51f91ecda4164a24a62
-        version: https://codeload.github.com/privatecay/device-library/tar.gz/305ff49b53a4c18e05efb51f91ecda4164a24a62
+        specifier: 'catalog:'
+        version: https://codeload.github.com/privatecay/device-library/tar.gz/782340685e36ec0fe17e2c0fffeb2f67777b7497
 
 packages:
 
@@ -213,10 +219,10 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@privatecay/device-library@https://codeload.github.com/privatecay/device-library/tar.gz/305ff49b53a4c18e05efb51f91ecda4164a24a62':
-    resolution: {gitHosted: true, integrity: sha512-81/flVb+jfJeJ7CEvZzojrJMkxK3/IJMrW/5N0LaZUOL7xKOF9wt0bssSdi28GmzGh6buwYTwQ5O9Y11XpH3DQ==, tarball: https://codeload.github.com/privatecay/device-library/tar.gz/305ff49b53a4c18e05efb51f91ecda4164a24a62}
+  '@privatecay/device-library@https://codeload.github.com/privatecay/device-library/tar.gz/782340685e36ec0fe17e2c0fffeb2f67777b7497':
+    resolution: {gitHosted: true, integrity: sha512-DmXjX8KgL9HCzkCbwj656QIBQ+4/EvenU6seSw0RHo3HAwf3eWdZ8pgKsUrgZ2w1HltCthK2mXNMqUGwl8lt7Q==, tarball: https://codeload.github.com/privatecay/device-library/tar.gz/782340685e36ec0fe17e2c0fffeb2f67777b7497}
     version: 0.1.0
-    engines: {node: '>=22'}
+    engines: {node: '>=24'}
 
   '@rollup/rollup-android-arm-eabi@4.71.1':
     resolution: {integrity: sha512-fjrqCsxCK3mDnavo+hryrEbNpQFq2OzxPdYRPbJMnZ6462VKyv2Y+z8fWh/CZq+ET/vFmluDCRn8qkxt3ZpPUQ==}
@@ -1126,7 +1132,7 @@ snapshots:
     dependencies:
       playwright: 1.66.0
 
-  '@privatecay/device-library@https://codeload.github.com/privatecay/device-library/tar.gz/305ff49b53a4c18e05efb51f91ecda4164a24a62': {}
+  '@privatecay/device-library@https://codeload.github.com/privatecay/device-library/tar.gz/782340685e36ec0fe17e2c0fffeb2f67777b7497': {}
 
   '@rollup/rollup-android-arm-eabi@4.71.1':
     optional: true

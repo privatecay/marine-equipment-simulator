@@ -13,7 +13,13 @@ your apps and dashboards from shore.
 
 ## Get started
 
-From the repository root, use Node 22+ and pnpm to run `pnpm install --frozen-lockfile`
+For a server, NAS or Raspberry Pi, use the [standalone Docker installation](deploy/README.md).
+The image includes the simulator, engine, and a tested Device Library snapshot.
+Use **About & updates** in the footer to see the build and library commit offline.
+**Check for updates** is optional: it asks GitHub for the latest stable release,
+caches successful results for an hour and never installs anything.
+
+To run from source, use Node 24 and pnpm 12.26.0 to run `pnpm install --frozen-lockfile`
 and `pnpm dev:simulator`. Open [the simulator](http://127.0.0.1:8080).
 The Yacht Devices RAW stream listens on TCP `127.0.0.1:2223`. Stop any other simulator using those ports first. After installation, the simulator and catalog work offline.
 See [the Docker setup](deploy/README.md) for Signal K.
@@ -57,15 +63,41 @@ Do not expose the manager or RAW stream to the public internet.
 ## Development
 
 The simulator UI and server are in `apps/simulator`. The reusable TypeScript
-engine in `packages/nmea-sim` uses CANboatJS. Both packages pin a commit of
-the public [device library](https://github.com/privatecay/device-library).
+engine in `packages/nmea-sim` uses CANboatJS. Both packages share one
+[Device Library](https://github.com/privatecay/device-library) pin in `pnpm-workspace.yaml`.
 For new equipment, follow the library's
 [equipment checklist](https://github.com/privatecay/device-library/blob/main/EQUIPMENT_SPEC.md).
-The catalog, editable fields and artwork are loaded locally, not fetched at runtime.
-To upgrade, change both package manifests to the same reviewed commit,
-run `pnpm install`, then commit the lockfile with the manifest changes.
+The catalog, editable fields and artwork are loaded locally. Approved front
+views appear on instruments, with alternate views in the library where available.
+The bundled sprite remains the fallback. Catalog-only devices stay off the bus.
+
+[Device Library update](.github/workflows/library.yml) checks every six hours
+and on manual dispatch. Once the library's Pages workflow succeeds on its
+current `main`, it opens or refreshes one review PR. Follow the compatibility
+run linked there before merging. This requires GitHub Actions to be allowed
+to create pull requests in the lab repo; no cross-repo write token is needed.
+To update manually, run `pnpm library:update <full-commit-sha>` and commit
+`pnpm-workspace.yaml` with `pnpm-lock.yaml`.
 Register new roles in `profiles.ts` and add any missing message encoders
-and tests. No personal boat configuration is needed.
+and tests. The engine tests check the PGNs emitted for every simulated profile.
 
 Run `pnpm test` for engine tests. For browser and server tests, run
 `pnpm exec playwright install chromium webkit` then `pnpm test:e2e`.
+
+## Publishing
+
+[Publish simulator](.github/workflows/publish.yml) runs the same checks as a
+pull request, including a disposable Docker/Signal K integration test. Successful
+pushes to `main` publish `ghcr.io/privatecay/marine-instrument-lab:edge` for
+Linux AMD64 and ARM64. After the first push, set the GHCR package visibility
+to **Public** and confirm anonymous pulls work; repository visibility alone
+does not grant access to the image.
+
+For a stable release, set the same new `X.Y.Z` in `package.json` and
+`apps/simulator/package.json`, merge to main, then push a `vX.Y.Z` tag on
+that commit. The workflow rejects mismatched or reused versions, publishes
+`:X.Y.Z` and `:latest`, and creates a GitHub release with generated notes,
+Compose file and updater. Protect release tags and never move them. First
+publish `edge` and configure package visibility before advertising the installer.
+For a local two-platform build without publishing:
+`pnpm release:simulator ghcr.io/privatecay/marine-instrument-lab edge --check`.

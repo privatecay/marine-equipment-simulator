@@ -7,7 +7,7 @@
   "types": "./dist/index.d.ts",
   "dependencies": {
     "@canboat/canboatjs": "3.20.0",
-    "@privatecay/device-library": "https://codeload.github.com/privatecay/device-library/tar.gz/305ff49b53a4c18e05efb51f91ecda4164a24a62"
+    "@privatecay/device-library": "catalog:"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json"

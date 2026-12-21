@@ -39,7 +39,8 @@ test("the helm follows simulated traffic and a boat can be built, cloned and sha
     await expect(page.locator("#boat-name")).toHaveText("Pelican");
     await expect(page.locator("#total")).toHaveText("0");
     await nav("Device library");
-    await expect(page.locator(".product")).toHaveCount(8);
+    const { profiles } = await (await fetch(`${url}/api/state`)).json();
+    await expect(page.locator(".product")).toHaveCount(Object.keys(profiles).filter(id => id !== "environment").length);
     await noOverflow();
     await page.getByLabel("Manufacturer", { exact: true }).selectOption("Airmar");
     await expect(page.locator(".product")).toHaveCount(2);
@@ -84,6 +85,41 @@ test("the helm follows simulated traffic and a boat can be built, cloned and sha
   }
 });
 
+test("approved artwork and build details work offline; release checks are explicit", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "lab-library-"));
+  const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
+  const url = `http://127.0.0.1:${server.httpPort}`;
+  try {
+    let checks = 0;
+    await page.route("**/api/updates", route => {
+      checks++;
+      return checks === 1 ? route.fulfill({ json: { latest: "2.10.0", newer: true } }) : route.fulfill({ status: 503 });
+    });
+    await page.goto(url);
+    await expect(page.locator('#devices img[src="/art/multisensor/front.svg"]')).toHaveJSProperty("complete", true);
+    await page.getByRole("navigation").getByText("Device library").click();
+    const card = page.locator(".product").filter({ hasText: "SmartShunt 500A" });
+    for (const view of ["Top", "Back", "Front"]) {
+      await card.getByRole("button", { name: view, exact: true }).click();
+      await expect(card.locator("img")).toHaveAttribute("src", `/art/battery/${view.toLowerCase()}.svg`);
+      await card.locator("img").evaluate((img: HTMLImageElement) => img.decode());
+    }
+    expect((await fetch(`${url}/art/battery/left.svg`)).status).toBe(404);
+    expect((await fetch(`${url}/api/updates`, { method: "POST" })).status).toBe(403);
+    await page.getByRole("button", { name: "About & updates" }).click();
+    await expect(page.locator("#library-commit")).toHaveAttribute("href", /\/commit\/[a-f0-9]{40}$/);
+    await expect(page.locator("#installed")).toContainText("Version");
+    expect(checks).toBe(0);
+    await page.locator("#check-updates").click();
+    await expect(page.locator("#release-status")).toContainText("2.10.0 is available");
+    await page.locator("#check-updates").click();
+    await expect(page.locator("#release-status")).toContainText("offline");
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("an explicitly configured simulator password still protects the UI and API", async () => {
   const directory = await mkdtemp(join(tmpdir(), "nmea-protected-"));
   const password = randomUUID();
@@ -91,7 +127,7 @@ test("an explicitly configured simulator password still protects the UI and API"
   try {
     const url = `http://127.0.0.1:${server.httpPort}`;
     const headers = { Authorization: `Basic ${Buffer.from(`admin:${password}`).toString("base64")}` };
-    for (const path of ["/", "/api/state"]) {
+    for (const path of ["/", "/api/state", "/api/version", "/art/wind/front.svg"]) {
       expect((await fetch(url + path)).status).toBe(401);
       expect((await fetch(url + path, { headers })).status).toBe(200);
     }
