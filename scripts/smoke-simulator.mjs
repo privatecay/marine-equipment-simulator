@@ -2,19 +2,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const image = process.argv[2];
 if (!image) throw new Error("Pass the tag of a locally built simulator image");
 const id = `nmea-check-${randomUUID().slice(0, 8)}`;
-const root = mkdtempSync(join(tmpdir(), id));
 const env = {
   ...process.env, SIM_IMAGE: image, LAB_NETWORK: id,
-  SIM_DATA: join(root, "sim"), SIGNALK_DATA: join(root, "sk"),
+  SIM_DATA: "smoke-data", SIGNALK_DATA: "smoke-data", SIM_USER: "1000:1000",
   SIM_HTTP_BIND: "127.0.0.1:", SIGNALK_HTTP_BIND: "127.0.0.1:",
 };
 
@@ -24,7 +20,8 @@ function docker(...args) {
   }).trim();
 }
 function compose(project, ...args) {
-  return docker("compose", "-f", `deploy/${project}/docker-compose.yml`, "-p", `${id}-${project}`, ...args);
+  return docker("compose", "-f", `deploy/${project}/docker-compose.yml`, "-f", "deploy/smoke-volumes.yml",
+    "-p", `${id}-${project}`, ...args);
 }
 function start(project) {
   compose(project, "up", "-d", "--force-recreate");
@@ -47,10 +44,8 @@ async function json(url, options) {
   return response.json();
 }
 
-mkdirSync(env.SIM_DATA);
-mkdirSync(env.SIGNALK_DATA);
 // No development security file, plugin or host.docker.internal on this isolated test server.
-writeFileSync(join(env.SIGNALK_DATA, "settings.json"), JSON.stringify({
+const settings = JSON.stringify({
   interfaces: {}, ssl: false,
   pipedProviders: [{
     id: "lab", enabled: true,
@@ -58,15 +53,14 @@ writeFileSync(join(env.SIGNALK_DATA, "settings.json"), JSON.stringify({
       type: "NMEA2000", subOptions: { type: "ydwg02-canboatjs", host: "nmea-simulator", port: "2223" },
     } }],
   }],
-}));
-// Linux runners need not share either container's UID. Only these disposable
-// mounts are writable; mkdtemp keeps their parent private to the runner.
-chmodSync(env.SIM_DATA, 0o777);
-chmodSync(env.SIGNALK_DATA, 0o777);
-chmodSync(join(env.SIGNALK_DATA, "settings.json"), 0o666);
+});
 
 docker("network", "create", id);
 try {
+  // The empty /data volume starts root-owned. Only this one-shot initializer
+  // can change ownership; the simulator runs with its normal unprivileged user.
+  compose("simulator", "run", "--rm", "--no-deps", "-T", "--user", "0:0", "--cap-add", "CHOWN",
+    "--entrypoint", "chown", "nmea-simulator", env.SIM_USER, "/data");
   let sim = start("simulator");
   const state = () => json(`${sim}/api/state`);
   async function updateConfig(edit) {
@@ -82,6 +76,8 @@ try {
     house.online = online;
   });
   await until("simulator runs alone", async () => (await state()).clients === 0);
+  compose("signalk", "run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "signalk",
+    "-e", 'require("node:fs").writeFileSync("/home/node/.signalk/settings.json", process.argv[1])', settings);
   let sk = start("signalk");
   const batteries = () => json(`${sk}/signalk/v1/api/vessels/self/electrical/batteries`);
   await until("Signal K connected over RAW TCP", async () => (await state()).clients > 0);
@@ -139,7 +135,17 @@ try {
   for (const project of ["signalk", "simulator"]) console.error(compose(project, "logs", "--tail=25"));
   throw error;
 } finally {
-  for (const project of ["signalk", "simulator"]) compose(project, "down");
-  docker("network", "rm", id);
-  rmSync(root, { recursive: true, force: true });
+  // Try every cleanup even if one project fails, without masking a test failure.
+  for (const cleanup of [
+    () => compose("signalk", "down", "--volumes"),
+    () => compose("simulator", "down", "--volumes"),
+    () => docker("network", "rm", id),
+  ]) {
+    try {
+      cleanup();
+    } catch (error) {
+      console.error("Smoke test cleanup failed:", error);
+      process.exitCode = 1;
+    }
+  }
 }

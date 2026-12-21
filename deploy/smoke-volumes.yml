@@ -1,0 +1,3 @@
+# Each smoke-test Compose project gets its own volume, removed by down --volumes.
+volumes:
+  smoke-data: {}
