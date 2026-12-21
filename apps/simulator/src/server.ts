@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import {
   DeviceBus, profiles, scenarios, startGateway, validateConfig, type BusConfig,
-} from "@privatecay/nmea-sim";
+} from "../../../packages/nmea-sim/dist/index.js";
 import { active, changeBoat, loadFleet, updateActive, type BoatAction, type Fleet } from "./boats.js";
 import { startCatalog } from "./catalog-sync.js";
 import { advertise, labId } from "./discovery.js";

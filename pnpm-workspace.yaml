@@ -1,10 +1,4 @@
-packages:
-  - "packages/*"
-  - "apps/*"
-
-catalog:
-  "@privatecay/device-library": https://codeload.github.com/privatecay/device-library/tar.gz/d0f8bb72638bc30702c0584485e4596bd13f174b
-
+# Settings only. The Lab is a single package; dependencies are in package.json.
 allowBuilds:
   "@canboat/canboatjs": true
   "@serialport/bindings-cpp": false

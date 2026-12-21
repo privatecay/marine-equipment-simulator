@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { defaultConfig, splitFactoryInstruments, validateConfig, type BusConfig } from "@privatecay/nmea-sim";
+import { defaultConfig, splitFactoryInstruments, validateConfig, type BusConfig } from "../../../packages/nmea-sim/dist/index.js";
 
 interface Boat { id: string; name: string; config: BusConfig }
 export interface Fleet { revision: number; activeBoat: string; boats: Boat[] }

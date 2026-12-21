@@ -4,15 +4,19 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-catalogs:
-  default:
-    '@privatecay/device-library':
-      specifier: https://codeload.github.com/privatecay/device-library/tar.gz/d0f8bb72638bc30702c0584485e4596bd13f174b
-      version: https://codeload.github.com/privatecay/device-library/tar.gz/d0f8bb72638bc30702c0584485e4596bd13f174b
-
 importers:
 
   .:
+    dependencies:
+      '@canboat/canboatjs':
+        specifier: 3.20.0
+        version: 3.20.0
+      '@homebridge/ciao':
+        specifier: ^1.4.2
+        version: 1.4.2
+      '@privatecay/device-library':
+        specifier: https://codeload.github.com/privatecay/device-library/tar.gz/d0f8bb72638bc30702c0584485e4596bd13f174b
+        version: https://codeload.github.com/privatecay/device-library/tar.gz/d0f8bb72638bc30702c0584485e4596bd13f174b
     devDependencies:
       '@playwright/test':
         specifier: ^1.52.0
@@ -26,27 +30,6 @@ importers:
       vitest:
         specifier: ^3.1.2
         version: 3.2.7(@types/node@22.20.8)
-
-  apps/simulator:
-    dependencies:
-      '@homebridge/ciao':
-        specifier: ^1.4.2
-        version: 1.4.2
-      '@privatecay/device-library':
-        specifier: 'catalog:'
-        version: https://codeload.github.com/privatecay/device-library/tar.gz/d0f8bb72638bc30702c0584485e4596bd13f174b
-      '@privatecay/nmea-sim':
-        specifier: workspace:*
-        version: link:../../packages/nmea-sim
-
-  packages/nmea-sim:
-    dependencies:
-      '@canboat/canboatjs':
-        specifier: 3.20.0
-        version: 3.20.0
-      '@privatecay/device-library':
-        specifier: 'catalog:'
-        version: https://codeload.github.com/privatecay/device-library/tar.gz/d0f8bb72638bc30702c0584485e4596bd13f174b
 
 packages:
 

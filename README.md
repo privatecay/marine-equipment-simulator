@@ -131,9 +131,16 @@ period is a lab setting, not a measured GX transmission rate.
 
 ## Development
 
-The simulator UI and server are in `apps/simulator`. The reusable TypeScript
-engine in `packages/nmea-sim` uses CANboatJS. Both packages share one
-[Device Library](https://github.com/privatecay/device-library) pin in `pnpm-workspace.yaml`.
+The Lab is one package, `@privatecay/marine-instrument-lab`, with two entry points:
+
+- `@privatecay/marine-instrument-lab` is the reusable TypeScript engine from
+  `packages/nmea-sim`: device bus, codecs and RAW TCP gateway, using CANboatJS.
+- `@privatecay/marine-instrument-lab/server` exposes `startSimulator` from
+  `apps/simulator`, which also holds the UI.
+
+Importing either one opens no sockets. `pnpm build` compiles both;
+`pnpm build:engine` compiles only the engine for projects that embed it. The
+[Device Library](https://github.com/privatecay/device-library) pin is in `package.json`.
 For new equipment, follow the library's
 [equipment checklist](https://github.com/privatecay/device-library/blob/main/EQUIPMENT_SPEC.md).
 The pin provides simulation definitions and the offline fallback. Approved front
@@ -147,7 +154,7 @@ current `main`, it opens or refreshes one review PR. Follow the compatibility
 run linked there before merging. This requires GitHub Actions to be allowed
 to create pull requests in the lab repo; no cross-repo write token is needed.
 To update manually, run `pnpm library:update <full-commit-sha>` and commit
-`pnpm-workspace.yaml` with `pnpm-lock.yaml`.
+`package.json` with `pnpm-lock.yaml`.
 Register new roles in `profiles.ts` and add any missing message encoders
 and tests. The engine tests check the PGNs emitted for every simulated profile.
 
@@ -163,9 +170,8 @@ Linux AMD64 and ARM64. After the first push, set the GHCR package visibility
 to **Public** and confirm anonymous pulls work; repository visibility alone
 does not grant access to the image.
 
-For a stable release, set the same new `X.Y.Z` in `package.json` and
-`apps/simulator/package.json`, merge to main, then push a `vX.Y.Z` tag on
-that commit. The workflow rejects mismatched or reused versions, publishes
+For a stable release, set a new `X.Y.Z` in `package.json`, merge to main, then
+push a `vX.Y.Z` tag on that commit. The workflow rejects mismatched or reused versions, publishes
 `:X.Y.Z` and `:latest`, and creates a GitHub release with generated notes,
 Compose file, optional Bonjour override and updater. Protect release tags and never move them. First
 publish `edge` and configure package visibility before advertising the installer.

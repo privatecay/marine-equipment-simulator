@@ -1,5 +1,5 @@
 {
-  "name": "marine-instrument-lab",
+  "name": "@privatecay/marine-instrument-lab",
   "version": "0.1.5",
   "private": true,
   "type": "module",
@@ -7,16 +7,33 @@
     "node": ">=24.0.0",
     "pnpm": ">=12.26.0"
   },
+  "exports": {
+    ".": {
+      "types": "./packages/nmea-sim/dist/index.d.ts",
+      "import": "./packages/nmea-sim/dist/index.js"
+    },
+    "./server": {
+      "types": "./apps/simulator/dist/server.d.ts",
+      "import": "./apps/simulator/dist/server.js"
+    }
+  },
   "scripts": {
-    "build": "pnpm build:simulator",
-    "build:simulator": "pnpm --filter @privatecay/simulator... run build",
-    "start": "pnpm --filter @privatecay/simulator start",
+    "build": "pnpm build:engine && pnpm build:server",
+    "build:engine": "tsc -p packages/nmea-sim/tsconfig.json",
+    "build:server": "tsc -p apps/simulator/tsconfig.json",
+    "build:simulator": "pnpm build",
+    "start": "cd apps/simulator && node dist/main.js",
     "dev": "pnpm build && pnpm start",
     "dev:simulator": "pnpm dev",
     "test": "vitest run",
     "test:e2e": "pnpm build && playwright test",
     "library:update": "node scripts/update-library.mjs",
     "release:simulator": "node scripts/release-simulator.mjs"
+  },
+  "dependencies": {
+    "@canboat/canboatjs": "3.20.0",
+    "@homebridge/ciao": "^1.4.2",
+    "@privatecay/device-library": "https://codeload.github.com/privatecay/device-library/tar.gz/d0f8bb72638bc30702c0584485e4596bd13f174b"
   },
   "devDependencies": {
     "@playwright/test": "^1.52.0",

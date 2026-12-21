@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 
-const workspace = readFileSync(new URL("../../../pnpm-workspace.yaml", import.meta.url), "utf8");
-const pin = workspace.match(/https:\/\/codeload\.github\.com\/privatecay\/device-library\/tar\.gz\/([a-f0-9]{40})\b/);
-if (!pin) throw new Error("Missing Device Library commit in pnpm-workspace.yaml");
+const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as {
+  version: string; dependencies: Record<string, string>;
+};
+const pin = manifest.dependencies["@privatecay/device-library"]
+  ?.match(/^https:\/\/codeload\.github\.com\/privatecay\/device-library\/tar\.gz\/([a-f0-9]{40})$/);
+if (!pin) throw new Error("Missing Device Library commit in package.json");
 
 export const build = {
-  version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string,
+  version: manifest.version,
   channel: process.env.SIM_CHANNEL || "local",
   revision: process.env.SIM_REVISION || "",
   library: pin[1]!,

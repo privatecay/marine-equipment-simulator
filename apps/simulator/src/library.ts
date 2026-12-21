@@ -1,5 +1,5 @@
 import { catalog, simulations, type Instrument } from "@privatecay/device-library";
-import { profiles } from "@privatecay/nmea-sim";
+import { profiles } from "../../../packages/nmea-sim/dist/index.js";
 import { strict as assert } from "node:assert";
 import { globSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

@@ -3,18 +3,16 @@ FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS workspace
 WORKDIR /lab
 RUN npm install -g pnpm@12.26.0 --no-audit --no-fund
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
-COPY apps/simulator/package.json apps/simulator/
-COPY packages/nmea-sim/package.json packages/nmea-sim/
 
 FROM workspace AS build
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY packages/nmea-sim/ packages/nmea-sim/
 COPY apps/simulator/ apps/simulator/
-RUN pnpm build:simulator
+RUN pnpm build
 
 # Only portable JavaScript is needed for TCP. Do not build native CAN or serial bindings.
 FROM workspace AS runtime-deps
-RUN pnpm --filter @privatecay/simulator... install --prod --frozen-lockfile --ignore-scripts
+RUN pnpm install --prod --frozen-lockfile --ignore-scripts
 COPY --from=build /lab/packages/nmea-sim/dist packages/nmea-sim/dist
 COPY --from=build /lab/apps/simulator/dist apps/simulator/dist
 COPY apps/simulator/public apps/simulator/public
