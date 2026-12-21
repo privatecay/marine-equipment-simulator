@@ -1,11 +1,35 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection } from "node:net";
 import { once } from "node:events";
 import { test, expect } from "@playwright/test";
 import { startSimulator } from "../apps/simulator/dist/server.js";
+
+test("only the opted-in NAS relay gets a stable lab identity from health", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lab-relay-"));
+  const settings = { directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 };
+  async function health(bonjour?: "relay") {
+    const server = await startSimulator({ ...settings, bonjour });
+    try {
+      return await (await fetch(`http://${settings.host}:${server.httpPort}/health`)).json();
+    } finally {
+      await server.close();
+    }
+  }
+  try {
+    const file = join(directory, "lab-id.txt");
+    expect(await health()).toEqual({ ok: true });
+    await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
+    const first = await health("relay");
+    expect(first).toEqual({ ok: true, labId: (await readFile(file, "utf8")).trim() });
+    expect(await health("relay")).toEqual(first);
+    expect(await health()).toEqual({ ok: true });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("shutdown does not wait for Chromium to use a preconnected HTTP socket", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lab-shutdown-"));

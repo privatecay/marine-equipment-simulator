@@ -3,7 +3,7 @@ packages:
   - "apps/*"
 
 catalog:
-  "@privatecay/device-library": https://codeload.github.com/privatecay/device-library/tar.gz/782340685e36ec0fe17e2c0fffeb2f67777b7497
+  "@privatecay/device-library": https://codeload.github.com/privatecay/device-library/tar.gz/d0f8bb72638bc30702c0584485e4596bd13f174b
 
 allowBuilds:
   "@canboat/canboatjs": true

@@ -7,7 +7,13 @@ service=nmea-simulator
 state=$PWD/.simulator-updates
 
 die() { echo "update: $*" >&2; exit 1; }
-compose() { docker compose -f docker-compose.yml "$@"; }
+compose() {
+    # Match normal `docker compose up` so the optional LAN port survives a recreation.
+    if [ -f docker-compose.override.yml ]; then
+        set -- -f docker-compose.override.yml "$@"
+    fi
+    docker compose -f docker-compose.yml "$@"
+}
 start() {
     SIM_IMAGE=$1 compose up -d --no-deps --pull never --force-recreate \
         --wait --wait-timeout 120 "$service" || return 1

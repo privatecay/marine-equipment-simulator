@@ -1,0 +1,28 @@
+# Opt in by installing as docker-compose.override.yml on a Linux Docker host.
+services:
+  nmea-simulator:
+    environment:
+      SIM_BONJOUR: relay
+    ports:
+      - host_ip: "${SIM_RAW_HOST:?Set SIM_RAW_HOST to the NAS LAN IPv4 address}"
+        published: "2223"
+        target: 2223
+
+  lab-bonjour:
+    image: ${SIM_IMAGE:-ghcr.io/privatecay/marine-instrument-lab:latest}
+    command: ["node", "apps/simulator/dist/bonjour-relay.js"]
+    user: ${SIM_USER:-1000:1000}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    network_mode: host
+    healthcheck:
+      disable: true
+    depends_on:
+      nmea-simulator:
+        condition: service_healthy
+    environment:
+      SIM_RAW_HOST: "${SIM_RAW_HOST:?Set SIM_RAW_HOST to the NAS LAN IPv4 address}"
+      SIM_HTTP_BIND: "${SIM_HTTP_BIND:-127.0.0.1:8080}"
+      SIM_BONJOUR_NAME: "${SIM_BONJOUR_NAME:-Marine Instrument Lab}"

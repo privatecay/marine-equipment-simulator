@@ -9,7 +9,9 @@ test-results/
 *.boat.json
 devices.json
 admin-password.txt
+lab-id.txt
 apps/simulator/data/
 deploy/*/data/
 .simulator-updates/
 docker-compose.override.yml
+docker-compose.override.yml.disabled

@@ -4,9 +4,8 @@
 
 Use Docker Engine with a recent Compose plugin (`docker compose up --wait`)
 on Linux AMD64 or ARM64. Only the host needs Docker. No Git checkout, Node,
-or Device Library download is needed. These downloads require the first
+or Device Library download is needed. The installer and `:latest` image track the
 [stable release](https://github.com/privatecay/marine-instrument-lab/releases/latest).
-Until then, use the [source build](#build-from-source).
 
 ```sh
 mkdir marine-instrument-lab && cd marine-instrument-lab
@@ -30,6 +29,68 @@ Basic authentication, put a password of at least 12 characters in
 On another machine, forward the loopback port with
 `ssh -L 8080:127.0.0.1:8080 user@host`. Keep this network isolated from physical gateways. Never
 publish the unauthenticated RAW stream or the manager to the internet.
+
+## Bonjour on a Linux NAS
+
+The base Compose file doesn't publish RAW to the host or advertise it.
+For opt-in discovery use Linux Docker Engine with host networking available,
+a reserved NAS IPv4 address and a dedicated trusted lab LAN. Use version
+0.1.5 or newer with its matching `docker-compose.bonjour.yml`, `update.sh`
+and image. Alternatively, [build locally](#build-from-source), put
+`SIM_IMAGE=marine-instrument-lab:local` in `deploy/simulator/.env`, and run
+the commands below from `deploy/simulator` **skipping the download**.
+
+In the standalone installation directory, download the extra release asset:
+
+```sh
+base=https://github.com/privatecay/marine-instrument-lab/releases/latest/download
+curl -fLO "$base/docker-compose.bonjour.yml"
+```
+
+Replace `192.168.1.42` with the NAS's **primary lab interface address**,
+never `0.0.0.0`, a container IP or a public address. Leave `SIM_HTTP_BIND`
+at `127.0.0.1:8080`. Add these settings once; `SIM_BONJOUR_NAME` is optional
+and defaults to `Marine Instrument Lab`. If you have a custom override,
+merge it manually instead of overwriting it.
+
+```sh
+echo 'SIM_RAW_HOST=192.168.1.42' >> .env
+echo 'SIM_BONJOUR_NAME=Workshop Lab' >> .env
+cp -i docker-compose.bonjour.yml docker-compose.override.yml
+docker compose config
+docker compose up -d --wait
+docker compose logs lab-bonjour
+```
+
+Use plain `docker compose` in this directory; `-f docker-compose.yml` alone
+ignores the override. Only TCP `2223` is added on the selected address.
+Signal K still uses `nmea-simulator:2223` on `nmea-lab`. Only `lab-bonjour`
+uses host networking. It polls the local simulator's `/health` every five
+seconds and withdraws the advertisement during downtime. It mounts no files.
+The simulator keeps its UUID in `/data/lab-id.txt`; preserve it for upgrades
+but exclude it when cloning a lab. No host Avahi install is required.
+
+Allow multicast DNS (UDP `5353`) and TCP `2223` on the lab LAN. Join that
+Wi-Fi on the iPhone, grant Conn Local Network access and select the named
+simulated lab. To check discovery from a Mac, run
+`dns-sd -B _ydwg-raw._tcp local.` then
+`dns-sd -L "Workshop Lab" _ydwg-raw._tcp local.`. Expect a
+`marine-lab-….local.` target, port `2223`, `v=1`, `source=simulated` and
+`id=<UUID>`. If multicast is filtered, enter the NAS LAN IP and port `2223`
+manually. Guest Wi-Fi client isolation can block both methods.
+
+This persists across restarts. RAW is unauthenticated and supports simulated
+switch commands. Never route or forward it to the internet, a physical
+gateway or live Signal K. Keep a separate lab network and Conn configuration;
+disconnect the lab and confirm the live source before using real instruments.
+To disable the stock override, run the following **before** removing the two
+settings from `.env` (keep `data/`):
+
+```sh
+docker compose down
+mv docker-compose.override.yml docker-compose.override.yml.disabled
+docker compose up -d --wait
+```
 
 ## Updates
 

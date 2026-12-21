@@ -1,11 +1,12 @@
 {
   "name": "@privatecay/simulator",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@privatecay/nmea-sim": "workspace:*",
-    "@privatecay/device-library": "catalog:"
+    "@homebridge/ciao": "^1.4.2",
+    "@privatecay/device-library": "catalog:",
+    "@privatecay/nmea-sim": "workspace:*"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

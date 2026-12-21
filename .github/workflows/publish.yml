@@ -69,4 +69,5 @@ jobs:
           node scripts/release-simulator.mjs "$IMAGE" "$version" --push
           docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE:$version"
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --latest \
-            deploy/simulator/docker-compose.yml deploy/simulator/update.sh deploy/simulator/UPDATE.md
+            deploy/simulator/docker-compose.yml deploy/simulator/docker-compose.bonjour.yml \
+            deploy/simulator/update.sh deploy/simulator/UPDATE.md

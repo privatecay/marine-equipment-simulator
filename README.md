@@ -25,10 +25,45 @@ and `pnpm dev:simulator`. Open [the simulator](http://127.0.0.1:8080).
 The Yacht Devices RAW stream listens on TCP `127.0.0.1:2223`. Stop any other simulator using those ports first. After installation, the simulator and catalog work offline.
 See [the Docker setup](deploy/README.md) for Signal K.
 
-By default, only this computer can connect. To connect from other devices on
-a trusted local network, set `SIM_HOST` to this computer’s LAN IP address
-before starting the lab. Use that address in place of `127.0.0.1` for both
-the simulator and the data stream.
+By default only this computer can connect and nothing is advertised.
+
+## Discover the lab in Conn on iPhone
+
+For a NAS, follow [Linux Docker and Bonjour](deploy/README.md#bonjour-on-a-linux-nas).
+From source, stop the previous instance and run this from the repository root
+with Node 24 and pnpm 12.26.0. Replace `192.168.1.42` with the computer's
+primary IPv4 address on your **trusted lab network**. Reuse your existing
+`SIM_DATA_DIR` if you already have boats; this example starts a new lab outside
+the checkout.
+
+```sh
+pnpm install --frozen-lockfile
+SIM_DATA_DIR="$HOME/.local/share/marine-instrument-lab" \
+  SIM_RAW_HOST=192.168.1.42 SIM_BONJOUR=on pnpm dev:simulator
+```
+
+Leave `SIM_HOST` unset: it changes the bind address for **both** services.
+`SIM_RAW_HOST` changes only RAW TCP (`2223`); the manager stays at
+http://127.0.0.1:8080. Omit `SIM_BONJOUR=on` for manual LAN access only.
+Stop and restart without either network setting to return to loopback.
+
+Connect the iPhone to the same LAN, allow Conn Local Network access and
+choose **Marine Instrument Lab** as a simulated source. Set
+`SIM_BONJOUR_NAME="Workshop Lab"` to distinguish installations. If multicast
+is blocked, enter the lab's LAN address and TCP port `2223` manually.
+Use a DHCP reservation and allow local mDNS (UDP `5353`) and TCP `2223`.
+
+The service `_ydwg-raw._tcp.local.` points to a stable `marine-lab-….local`
+hostname with TXT `v=1`, `source=simulated`, and `id=<UUID>` from
+`lab-id.txt` in the data directory. Preserve it across upgrades; omit it when
+copying boats to a different lab. The ID identifies the installation, not the
+active boat. Boat names aren't broadcast.
+
+Keep a separate lab Wi-Fi/VLAN and Conn configuration for ongoing testing.
+RAW accepts unauthenticated simulated switch commands. Never bridge it to
+physical gateways, a live Signal K installation or the internet. Before
+going aboard, disconnect the lab and verify the live source before relying
+on readings or controls. Bonjour metadata is not authentication.
 
 ## Build a boat
 
@@ -116,7 +151,7 @@ To update manually, run `pnpm library:update <full-commit-sha>` and commit
 Register new roles in `profiles.ts` and add any missing message encoders
 and tests. The engine tests check the PGNs emitted for every simulated profile.
 
-Run `pnpm test` for engine tests. For browser and server tests, run
+Run `pnpm test` for engine and discovery tests. For browser and server tests, run
 `pnpm exec playwright install chromium webkit` then `pnpm test:e2e`.
 
 ## Publishing
@@ -132,7 +167,7 @@ For a stable release, set the same new `X.Y.Z` in `package.json` and
 `apps/simulator/package.json`, merge to main, then push a `vX.Y.Z` tag on
 that commit. The workflow rejects mismatched or reused versions, publishes
 `:X.Y.Z` and `:latest`, and creates a GitHub release with generated notes,
-Compose file and updater. Protect release tags and never move them. First
+Compose file, optional Bonjour override and updater. Protect release tags and never move them. First
 publish `edge` and configure package visibility before advertising the installer.
 For a local two-platform build without publishing:
 `pnpm release:simulator ghcr.io/privatecay/marine-instrument-lab edge --check`.

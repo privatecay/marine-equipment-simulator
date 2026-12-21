@@ -16,6 +16,14 @@ never sources or edits `.env`. It requires the configured `/data` bind to
 match the deployed one. Use a dedicated directory with a regular `devices.json`.
 Don't move it, change Compose settings, or run other deployments during an update.
 
+The updater includes `docker-compose.override.yml` when present, so an
+opted-in NAS keeps the same RAW port mapping. Check `docker compose config`
+first if you have custom overrides. It updates only `nmea-simulator`; after
+a successful upgrade run `docker compose up -d --no-deps --pull never lab-bonjour`
+if you installed the Bonjour override. This refreshes the advertiser using
+the already-pulled image. The updater leaves `data/lab-id.txt` in place;
+include it in full backups to preserve the installation's identity.
+
 The updater tags the running image locally and pulls before stopping anything.
 An unchanged image skips the restart. Otherwise it stops only `nmea-simulator`,
 backs up `devices.json` and optional `admin-password.txt`, then waits up to
