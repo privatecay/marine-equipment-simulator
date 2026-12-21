@@ -98,6 +98,7 @@ function feedback(text) {
 }
 
 function roleName(role) {
+  if (state.profiles[role].dcChannels) return "GX charger";
   const group = state.profiles[role].instanceGroup;
   return group.charAt(0).toUpperCase() + group.slice(1);
 }
@@ -129,8 +130,10 @@ function deviceRow(device, index) {
   const toggle = action("toggle", "", "device-toggle");
   toggle.setAttribute("aria-expanded", String(!details.hidden));
   toggle.setAttribute("aria-controls", details.id);
+  const count = instanceCount(role);
+  const instances = count === 1 ? `Instance ${instance}` : `Instances ${instance}–${instance + count - 1}`;
   toggle.append(illustration(role === "environment" ? "multisensor" : role),
-    element("span", modelId, "device-name"), element("span", `SRC ${src} · Instance ${instance}`, "device-meta"));
+    element("span", modelId, "device-name"), element("span", `SRC ${src} · ${instances}`, "device-meta"));
   heading.append(toggle);
   const power = action("power", online ? "Online" : "Offline", "power");
   power.setAttribute("role", "switch");
@@ -353,8 +356,24 @@ function free(start, min, max, used, name) {
   return candidate;
 }
 
+function instanceCount(role) {
+  return state.profiles[role].dcChannels?.length ?? 1;
+}
+
 function instanceLimit(role) {
-  return role === "tank" ? 13 : 252;
+  return role === "tank" ? 13 : 253 - instanceCount(role);
+}
+
+// A charger needs a contiguous block in the same instance space as shunts.
+function reservedStarts(devices, role) {
+  const group = state.profiles[role].instanceGroup;
+  const starts = new Set();
+  for (const d of devices) {
+    if (state.profiles[d.role].instanceGroup !== group) continue;
+    const end = d.instance + instanceCount(d.role);
+    for (let i = d.instance - instanceCount(role) + 1; i < end; i++) starts.add(i);
+  }
+  return starts;
 }
 
 function allocate(template) {
@@ -362,7 +381,7 @@ function allocate(template) {
   const { role, manufacturerCode } = template;
   const sources = new Set(devices.map((d) => d.src));
   const group = state.profiles[role].instanceGroup;
-  const instances = new Set(devices.filter((d) => state.profiles[d.role].instanceGroup === group).map((d) => d.instance));
+  const instances = reservedStarts(devices, role);
   const numbers = new Set(devices.filter((d) => d.manufacturerCode === manufacturerCode).map((d) => d.uniqueNumber));
   const device = { ...template };
   device.src = free(device.src, 0, 251, sources, "source address");
@@ -416,7 +435,12 @@ function showFields(template) {
     return;
   }
   const device = draft.device;
-  const can = state.profiles[device.role].engineCan;
+  const { engineCan: can, dcChannels, totalCurrentLimit } = state.profiles[device.role];
+  if (dcChannels) {
+    const usage = totalCurrentLimit ? `The three banks share a ${totalCurrentLimit} A limit.`
+      : "Output uses the first instance; input uses the next.";
+    fields.append(element("h3", "Simulated GX gateway"), element("p", usage, "hint"));
+  }
   if (can) {
     fields.append(element("h3", "Simulated engine gateway"),
       element("p", `PROTOCOLS=${can.PROTOCOLS} · ENGINE_CAN_SPEED=${can.ENGINE_CAN_SPEED} (kbit/s)`, "hint"),
@@ -444,7 +468,7 @@ function showFields(template) {
   field(identity, "Manufacturer code", "manufacturerCode", device.manufacturerCode, { min: 1, max: 2046 });
   field(identity, "Unique number", "uniqueNumber", device.uniqueNumber, { min: 1, max: 2097151 });
   field(identity, "Source address", "src", device.src, { min: 0, max: 251 });
-  field(identity, "Instance", "instance", device.instance, { min: 0, max: instanceLimit(device.role) });
+  field(identity, dcChannels ? "First instance" : "Instance", "instance", device.instance, { min: 0, max: instanceLimit(device.role) });
   fields.append(element("p", "Model and serial: 1–32 printable ASCII characters each.", "hint"));
 }
 
@@ -515,9 +539,9 @@ form.addEventListener("submit", (event) => {
   }
   try {
     const device = readDevice();
-    const duplicate = devices.some((d) => d.src === device.src ||
-      (state.profiles[d.role].instanceGroup === state.profiles[device.role].instanceGroup && d.instance === device.instance) ||
-      (d.manufacturerCode === device.manufacturerCode && d.uniqueNumber === device.uniqueNumber));
+    const duplicate = reservedStarts(devices, device.role).has(device.instance) ||
+      devices.some((d) => d.src === device.src ||
+        (d.manufacturerCode === device.manufacturerCode && d.uniqueNumber === device.uniqueNumber));
     if (duplicate) throw new Error("Source address, manufacturer + unique number, and instance within this device type must each be unique.");
     devices.splice(index, 0, device);
     draft.savedSrc = device.src;

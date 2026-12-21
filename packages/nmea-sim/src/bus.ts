@@ -1,6 +1,6 @@
 import {
   encode60928, encode126996Payload, encode127488, encode127489Payload, encode127501,
-  encode127505, encode127508, encode128259, encode128267, encode129026, encode129284Payload, encode130306, encode130312,
+  encode127505, encode127506Payload, encode127508, encode128259, encode128267, encode129026, encode129284Payload, encode130306, encode130312,
   encodeFastPacket, formatYdwgLine,
 } from "./codec.js";
 import { fluctuatingValues } from "./fluctuations.js";
@@ -33,6 +33,18 @@ function frames(d: Device, seq: number, date: Date) {
     formatYdwgLine(prio, pgn, d.src, bytes, "R", 255, date);
   const v = d.values;
   const sid = seq % 253;
+  const channels = profiles[d.role]!.dcChannels;
+  if (channels) {
+    // One virtual GX sender, consecutive data instances. Share the sample SID,
+    // but never reuse a fast-packet sequence for two channels in the same tick.
+    return channels.flatMap(({ voltage, current, dcType }, offset) => {
+      const instance = d.instance + offset;
+      const lines = dcType === undefined ? [] : encodeFastPacket(6, 127506, d.src,
+        encode127506Payload(instance, dcType, sid), seq * channels.length + offset, date);
+      lines.push(single(6, 127508, encode127508(instance, v[voltage]!, v[current]!, null, sid)));
+      return lines;
+    });
+  }
   switch (d.role) {
     case "switch": {
       const channels: Record<number, number> = {};

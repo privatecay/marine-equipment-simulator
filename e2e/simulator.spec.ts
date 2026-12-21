@@ -230,6 +230,51 @@ test("adds an S270 alongside an existing generic ECU with a separate engine inst
   }
 });
 
+test("Victron chargers allocate whole channel ranges alongside the two shunts", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "lab-chargers-"));
+  const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
+  try {
+    await page.goto(`http://127.0.0.1:${server.httpPort}`);
+    const choose = async (name: RegExp, instance: number) => {
+      await page.getByRole("link", { name: "Add from Library" }).click();
+      await page.getByRole("button", { name }).click();
+      await expect(page.getByLabel("First instance")).toHaveValue(String(instance));
+    };
+    const add = async () => {
+      await page.locator("#save").click();
+      await expect(page.locator("#simulator")).toBeVisible();
+    };
+    await choose(/Add Victron Energy SmartSolar MPPT 100\/30/, 2);
+    await page.getByLabel("PV input (V)").fill("38.25");
+    await add();
+    await choose(/Add Victron Energy Orion XS/, 4);
+    await page.getByLabel("First instance").fill("3");
+    await page.locator("#save").click();
+    await expect(page.locator("#problem")).toContainText("unique");
+    await page.getByLabel("First instance").fill("4");
+    await add();
+    await choose(/Add Victron Energy Smart IP43/, 6);
+    await expect(page.getByLabel("First instance")).toHaveAttribute("max", "250");
+    await page.getByLabel("Bank 1 (A)").fill("30");
+    await page.locator("#save").click();
+    await expect(page.locator("#problem")).toContainText("30 A");
+    await page.getByLabel("Bank 1 (A)").fill("24");
+    await add();
+    await page.reload();
+    const solar = page.getByRole("listitem").filter({ hasText: "SmartSolar MPPT 100/30" });
+    await expect(solar).toContainText("Instances 2–3");
+    await solar.locator(".device-toggle").click();
+    await expect(solar.locator(".readings")).toContainText("38.25");
+    await solar.getByRole("button", { name: /Duplicate/ }).click();
+    await expect(page.getByLabel("First instance")).toHaveValue("9");
+    await page.locator("#cancel").click();
+    await expect(page.locator("#total")).toHaveText("13");
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("passwordless device management persists, emits RAW updates and rejects stale changes", async ({ page }) => {
   const directory = await mkdtemp(join(tmpdir(), "nmea-manager-"));
   const settings = { directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 };

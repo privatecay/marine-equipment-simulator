@@ -79,6 +79,21 @@ profile ID, matching simulation definition and the same simulated PGNs.
 New or incompatible profiles are **Catalog only** until the engine supports
 them. Refreshing never changes boat settings or executes downloaded code.
 
+### Victron charger simulation
+
+Use **Add from Library** and choose Victron Energy. These are simulated
+GX gateway measurements, not native transmissions or hardware controls.
+The SmartSolar MPPT 100/30 and Orion XS 12/12-50A send output and input
+voltage/current on PGN 127508, with PGN 127506 identifying the DC type.
+The Smart IP43 12/30 (3) sends one 127508 per bank with a shared 30 A budget.
+No battery temperature, state of charge or proprietary messages are invented.
+
+**First instance** reserves consecutive battery/DC instances. With the default
+shunts at 0 and 1, adding the MPPT next uses 2 for the charging output and 3
+for the PV input. The Orion uses the same output-first order. The IP43 uses
+bank order. Each virtual device has one source address. The default 1500 ms
+period is a lab setting, not a measured GX transmission rate.
+
 ## Development
 
 The simulator UI and server are in `apps/simulator`. The reusable TypeScript

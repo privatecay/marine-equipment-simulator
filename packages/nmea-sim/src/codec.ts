@@ -148,14 +148,21 @@ export function encode127501(bankInstance: number, channels: Record<number, numb
   return payload(127501, fields);
 }
 
+/** Only the DC source type is known. Don't manufacture SOC or remaining capacity. */
+export function encode127506Payload(instance: number, dcType: number, sid: number): number[] {
+  return payload(127506, { sid, instance, dcType });
+}
+
 export function encode127508(
   instance: number,
   voltageV: number,
   currentA: number,
-  tempC: number = 24,
+  tempC: number | null = 24,
   sid: number = 1,
 ): number[] {
-  return payload(127508, { instance, voltage: voltageV, current: currentA, temperature: tempC + 273.15, sid });
+  return payload(127508, {
+    instance, voltage: voltageV, current: currentA, temperature: tempC === null ? undefined : tempC + 273.15, sid,
+  });
 }
 
 export function encode128259(speedMs: number, sid: number = 1): number[] {

@@ -22,15 +22,17 @@ const motion: Record<string, [amplitude: number, seconds: number]> = {
 /** Sample around the saved values, independent of polling, frame count and transmission rate. */
 export function fluctuatingValues(device: Device, elapsedMs: number): Device["values"] {
   const values = { ...device.values };
-  const fields = profiles[device.role]!.fields;
+  const { fields, dcChannels, totalCurrentLimit } = profiles[device.role]!;
   for (const [key, base] of Object.entries(device.values)) {
-    const spec = motion[key];
+    const quantity = dcChannels?.some(c => c.voltage === key) ? "voltage"
+      : dcChannels?.some(c => c.current === key) ? "current" : key;
+    const spec = motion[quantity];
     if (!spec) continue;
     const [amplitude, seconds] = spec;
     const { min, max, step } = fields[key]!;
     const direction = key === "course" || key === "bearing" || key === "angle";
     // Keep stopped machinery, calm conditions and empty/full tanks at their set points.
-    if (!direction && (base === min || base === max || (key === "current" && base === 0))) continue;
+    if (!direction && (base === min || base === max || (quantity === "current" && base === 0))) continue;
 
     // Speeds and engine revs share a swell; the smaller ripple is local to each sensor.
     const phase = device.src * 2.4;
@@ -43,6 +45,15 @@ export function fluctuatingValues(device: Device, elapsedMs: number): Device["va
     values[key] = direction
       ? ((sample + 360 * scale) % (360 * scale)) / scale
       : Math.max(min, Math.min(max, sample / scale));
+  }
+  // All IP43 outputs share one current budget. Keep tenths of an amp on the wire.
+  if (dcChannels && totalCurrentLimit !== undefined) {
+    const total = dcChannels.reduce((sum, c) => sum + Math.round(values[c.current]! * 10), 0);
+    if (total > totalCurrentLimit * 10) {
+      for (const { current } of dcChannels) {
+        values[current] = Math.floor(Math.round(values[current]! * 10) * totalCurrentLimit * 10 / total) / 10;
+      }
+    }
   }
   if (device.role === "s270" && values.rpm === 0) values.fuelRate = values.load = 0;
   return values;

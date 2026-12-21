@@ -34,7 +34,8 @@ function profile(role: string, src: number, uniqueNumber: number, serialCode = "
   const { defaults, ...definition } = simulations[role]!;
   return {
     ...definition,
-    template: { ...structuredClone(defaults), role, src, uniqueNumber, serialCode, instance: 0, periodMs: 1000, online: true },
+    template: { ...structuredClone(defaults), role, src, uniqueNumber, serialCode, instance: 0,
+      periodMs: definition.dcChannels ? 1500 : 1000, online: true },
   };
 }
 
@@ -47,6 +48,9 @@ export const profiles: Record<string, Profile> = {
   engine: profile("engine", 66, 401991),
   s270: profile("s270", 66, 402270),
   tank: profile("tank", 67, 401992),
+  "victron-energy-smartsolar-mppt-100-30": profile("victron-energy-smartsolar-mppt-100-30", 72, 204820),
+  "victron-energy-orion-xs-12-12-50": profile("victron-energy-orion-xs-12-12-50", 73, 204821),
+  "victron-energy-smart-ip43-12-30-3-120-240v": profile("victron-energy-smart-ip43-12-30-3-120-240v", 74, 204822),
   // Compatibility only: the original synthetic paired device is not a catalog model.
   environment: {
     template: {
@@ -65,7 +69,7 @@ export const circuits = Object.values(profiles.switch!.fields).map(field => fiel
 
 export function defaultConfig(): BusConfig {
   const devices = Object.values(profiles)
-    .filter(({ template }) => template.role !== "environment" && template.role !== "engine")
+    .filter(({ template, dcChannels }) => !dcChannels && template.role !== "environment" && template.role !== "engine")
     .map(({ template }) => structuredClone(template));
   devices.push({ ...profiles.battery!.template, src: 22, instance: 1, serialCode: "LAB-22", uniqueNumber: 204813,
     values: { voltage: 12.88, current: 0, temperature: 24 } });
@@ -118,8 +122,11 @@ export function validateConfig(config: BusConfig): void {
       || ![d.modelId, d.serialCode].every(v => typeof v === "string" && v.trim() && /^[ -~]{1,32}$/.test(v))) {
       throw new Error("Check device identity, period and address. Tank instances must be 0–13.");
     }
-    const { fields, template, instanceGroup } = profiles[d.role]!;
-    for (const key of [`address ${d.src}`, `identity ${d.manufacturerCode}:${d.uniqueNumber}`, `${instanceGroup} instance ${d.instance}`]) {
+    const { fields, template, instanceGroup, dcChannels, totalCurrentLimit } = profiles[d.role]!;
+    const count = dcChannels?.length ?? 1;
+    if (d.instance + count > 253) throw new Error(`The ${count} data instances must fit within 0–252.`);
+    const instances = Array.from({ length: count }, (_, i) => `${instanceGroup} instance ${d.instance + i}`);
+    for (const key of [`address ${d.src}`, `identity ${d.manufacturerCode}:${d.uniqueNumber}`, ...instances]) {
       if (used.has(key)) throw new Error(`Duplicate ${key}`);
       used.add(key);
     }
@@ -130,6 +137,10 @@ export function validateConfig(config: BusConfig): void {
       if (!Number.isFinite(v) || v < min || v > max || Math.abs(v / step - Math.round(v / step)) > 1e-6) {
         throw new Error(`${label} must be ${min}–${max} in increments of ${step}`);
       }
+    }
+    if (dcChannels && totalCurrentLimit !== undefined) {
+      const tenths = dcChannels.reduce((sum, channel) => sum + Math.round(d.values[channel.current]! * 10), 0);
+      if (tenths > totalCurrentLimit * 10) throw new Error(`Combined output current cannot exceed ${totalCurrentLimit} A.`);
     }
   }
 }
