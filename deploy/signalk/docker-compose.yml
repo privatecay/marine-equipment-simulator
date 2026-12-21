@@ -1,0 +1,20 @@
+services:
+  signalk:
+    image: cr.signalk.io/signalk/signalk-server:v2.16.0
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${SIGNALK_HTTP_BIND:-127.0.0.1:3000}:3000"
+    volumes:
+      - "${SIGNALK_DATA:-./data}:/home/node/.signalk"
+    networks:
+      - lab
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  lab:
+    external: true
+    name: ${LAB_NETWORK:-nmea-lab}

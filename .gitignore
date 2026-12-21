@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.vite/
+playwright-report/
+test-results/
+.DS_Store
+*.log
+.env*
+*.boat.json
+devices.json
+admin-password.txt
+apps/simulator/data/
+deploy/*/data/
+docker-compose.override.yml

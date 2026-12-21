@@ -1,0 +1,204 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createConnection } from "node:net";
+import { once } from "node:events";
+import { test, expect } from "@playwright/test";
+import { startSimulator } from "../apps/simulator/dist/server.js";
+
+test("the helm follows simulated traffic and a boat can be built, cloned and shared", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "marine-lab-"));
+  const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
+  const url = `http://127.0.0.1:${server.httpPort}`;
+  const nav = (name: string) => page.getByRole("navigation").getByText(name).click();
+  const noOverflow = async () => expect(await page.evaluate(() =>
+    document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  try {
+    await page.goto(url);
+    const dial = page.locator(".dial-number");
+    await expect(dial).toHaveText("2450");
+    await expect(page.locator(".tile").first()).toContainText("15.7ft");
+    await page.locator("#scenario").selectOption("anchored-overnight");
+    await expect(dial).toHaveText("0");
+    await page.locator(".gauge").click();
+    await expect(page.getByLabel("Engine speed (rpm)")).toHaveValue("2450");
+    await page.locator("#cancel").click();
+    await page.locator("#scenario").selectOption("bus-silent");
+    await expect(dial).toHaveText("—");
+    await nav("My boats");
+    await page.getByText("New boat", { exact: false }).first().click();
+    await page.getByLabel("Boat name").fill("Pelican");
+    await page.locator("#boat-save").click();
+    await expect(page.locator("#boat-name")).toHaveText("Pelican");
+    await expect(page.locator("#total")).toHaveText("0");
+    await nav("Device library");
+    await expect(page.locator(".product")).toHaveCount(8);
+    await noOverflow();
+    await page.getByLabel("Manufacturer", { exact: true }).selectOption("Airmar");
+    await expect(page.locator(".product")).toHaveCount(2);
+    await page.getByLabel("Function", { exact: true }).selectOption("Depth");
+    await page.getByLabel("Search library").fill("128267");
+    await expect(page.locator(".product")).toHaveCount(1);
+    await page.getByRole("button", { name: "Add Airmar DST810 to boat" }).click();
+    await expect(page.locator("#profile")).toHaveValue("multisensor");
+    await page.locator("#save").click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    await nav("Simulator");
+    await expect(page.locator("#total")).toHaveText("1");
+    await expect(dial).toHaveText("15.7");
+    await noOverflow();
+    await nav("My boats");
+    await page.getByRole("button", { name: "Clone" }).click();
+    await page.locator("#boat-save").click();
+    await expect(page.locator("#boat-name")).toHaveText("Pelican copy");
+    await page.getByRole("switch").click();
+    await expect(page.getByRole("switch")).not.toBeChecked();
+    await nav("My boats");
+    await noOverflow();
+    await page.locator(".boat").filter({ has: page.getByRole("heading", { name: "Pelican", exact: true }) })
+      .getByRole("button", { name: "Activate" }).click();
+    await expect(page.getByRole("switch")).toBeChecked();
+    await nav("My boats");
+    const downloaded = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export" }).click();
+    await page.getByRole("button", { name: "Import" }).click();
+    await page.locator("#boat-file").setInputFiles(await (await downloaded).path());
+    await expect(page.locator("#name")).toHaveValue("Pelican");
+    await page.locator("#name").fill("Restored");
+    await page.locator("#boat-save").click();
+    await expect(page.locator("#boat-name")).toHaveText("Restored");
+    await expect(page.getByRole("switch")).toBeChecked();
+    await page.reload();
+    await expect(dial).toHaveText("15.7");
+    await expect(page.locator("#boat-name")).toHaveText("Restored");
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("an explicitly configured simulator password still protects the UI and API", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "nmea-protected-"));
+  const password = randomUUID();
+  const server = await startSimulator({ directory, host: "127.0.0.1", password, httpPort: 0, tcpPort: 0 });
+  try {
+    const url = `http://127.0.0.1:${server.httpPort}`;
+    const headers = { Authorization: `Basic ${Buffer.from(`admin:${password}`).toString("base64")}` };
+    for (const path of ["/", "/api/state"]) {
+      expect((await fetch(url + path)).status).toBe(401);
+      expect((await fetch(url + path, { headers })).status).toBe(200);
+    }
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("adds an S270 alongside an existing generic ECU with a separate engine instance", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "nmea-s270-"));
+  const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
+  try {
+    const url = `http://127.0.0.1:${server.httpPort}`;
+    const state = await (await fetch(`${url}/api/state`)).json();
+    state.config.devices = [state.profiles.engine.template];
+    const response = await fetch(`${url}/api/state`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state),
+    });
+    expect(response.ok).toBe(true);
+    await page.goto(url);
+    await page.locator("#add").click();
+    await page.locator("#profile").selectOption({ label: "Engine · Hyundai SeasAll S270" });
+    await expect(page.getByRole("dialog")).toContainText("PROTOCOLS=HYUNDAI · ENGINE_CAN_SPEED=500");
+    await expect(page.getByLabel("Instance", { exact: true })).toHaveValue("1");
+    await page.getByLabel("Fuel rate (L/h)").fill("19.8");
+    await page.getByLabel("Engine load (%)").fill("51");
+    await page.locator("#save").click();
+    await expect(page.locator("#total")).toHaveText("2");
+    await page.reload();
+    const card = page.getByRole("listitem").filter({ hasText: "Hyundai SeasAll S270" });
+    await expect(card.locator("dd")).toHaveText(["2450", "19.8", "92", "14.2", "51"]);
+    await expect(card).toContainText("HYUNDAI · 500 kbit/s");
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("passwordless device management persists, emits RAW updates and rejects stale changes", async ({ browser }) => {
+  const directory = await mkdtemp(join(tmpdir(), "nmea-manager-"));
+  const settings = { directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 };
+  let server = await startSimulator(settings);
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+  });
+  const url = () => `http://127.0.0.1:${server.httpPort}`;
+  const client = createConnection(server.tcpPort, settings.host);
+  let traffic = "";
+  client.on("data", bytes => { traffic += bytes; });
+  try {
+    await once(client, "connect");
+    expect((await fetch(`${url()}/api/state`)).status).toBe(200);
+    const page = await context.newPage();
+    await page.goto(url());
+    const state = () => page.evaluate(async () => (await fetch("/api/state")).json());
+    const initial = await state();
+    await expect(page.locator("#clients")).toHaveText("1");
+    await expect(page.locator("#total")).toHaveText("10");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.locator("#scenario").selectOption({ label: "Gentle fluctuations" });
+    const depth = page.locator('dd[data-src="65"][data-field="depth"]');
+    await expect(depth).toHaveText(/^\d/);
+    const firstDepth = await depth.innerText();
+    await expect(depth).not.toHaveText(firstDepth, { timeout: 8000 });
+    await page.getByRole("button", { name: "Edit Airmar DST810, source 65" }).click();
+    await expect(page.getByLabel("Water depth (m)")).toHaveValue("4.8");
+    await page.locator("#cancel").click();
+    await page.locator("#scenario").selectOption("normal");
+    await expect(page.locator("#overlay")).toContainText("Online devices transmit");
+    expect((await state()).config).toEqual(initial.config);
+    await page.getByRole("button", { name: "Edit SmartShunt 500A, source 21" }).click();
+    await page.getByLabel("Voltage (V)").fill("11.8");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    await expect.poll(() => traffic).toContain("R 19F21415 00 9C 04");
+    expect(await page.evaluate(async body => (await fetch("/api/state", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    })).status, initial)).toBe(409);
+    await page.getByRole("switch", { name: /source 21$/ }).click();
+    await expect(page.getByRole("switch", { name: /source 21$/ })).not.toBeChecked();
+    await page.getByRole("button", { name: /Duplicate .*source 21$/ }).click();
+    await page.getByRole("button", { name: "Duplicate device", exact: true }).click();
+    await expect(page.locator("#total")).toHaveText("11");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole("button", { name: /Remove .*source 23$/ }).click();
+    await page.getByRole("button", { name: "Remove device", exact: true }).click();
+    await expect(page.locator("#total")).toHaveText("10");
+    await page.locator("#add").click();
+    await page.locator("#profile").selectOption("multisensor");
+    await page.getByLabel("Water depth (m)").fill("12.34");
+    await page.getByLabel("Water temperature (°C)").fill("18.5");
+    await page.getByLabel("Speed through water (kn)").fill("5.6");
+    await page.locator("#save").click();
+    await expect(page.locator("#total")).toHaveText("11");
+    await expect(page.getByRole("switch", { name: "Power Airmar DST810, source 71" })).toBeChecked();
+    await page.locator("#scenario").selectOption("bus-silent");
+    await expect(page.locator("#overlay")).toContainText("Scenario active");
+    await page.goto("about:blank");
+    await server.close();
+    server = await startSimulator(settings);
+    await page.goto(url());
+    await expect(page.locator("#scenario")).toHaveValue("bus-silent");
+    expect((await state()).config.devices).toContainEqual(expect.objectContaining({
+      src: 21, online: false, values: expect.objectContaining({ voltage: 11.8 }),
+    }));
+    expect((await state()).config.devices).toContainEqual(expect.objectContaining({
+      role: "multisensor", src: 71, instance: 1, values: { depth: 12.34, temperature: 18.5, speed: 5.6 },
+    }));
+  } finally {
+    client.destroy();
+    await context.close();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

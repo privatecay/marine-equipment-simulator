@@ -1,0 +1,23 @@
+services:
+  nmea-simulator:
+    image: ${SIM_IMAGE:-marine-instrument-lab:local}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    ports:
+      # Passwordless by default. Restrict access to trusted clients.
+      - "${SIM_HTTP_BIND:-127.0.0.1:8080}:8080"
+    volumes:
+      - "${SIM_DATA:-./data}:/data"
+    networks:
+      - lab
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  lab:
+    external: true
+    name: ${LAB_NETWORK:-nmea-lab}

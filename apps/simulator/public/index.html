@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#091620">
+    <title>Marine Instrument Lab</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/app.js" type="module"></script>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="symbols" aria-hidden="true">
+      <symbol id="boat-icon" viewBox="0 0 24 24">
+        <path d="M5 10V6h14v4M10 6V3h4v3M3 12l9-3 9 3-3 6M6 18l-3-6m9-3v8M2 21q2 1 5-1 5 3 10 0 3 2 5 1"/>
+      </symbol>
+      <symbol id="dial-icon" viewBox="0 0 24 24">
+        <path d="M4 19a10 10 0 1 1 16 0H4Zm8-6 5-5M5 13h1m6-10v2M6 7l1 1m11 5h1"/><circle cx="12" cy="14" r="1.5"/>
+      </symbol>
+      <symbol id="library-icon" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+        <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+      </symbol>
+      <symbol id="pulse-icon" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+      <symbol id="depth-icon" viewBox="0 0 24 24"><path d="M3 3h18c-2 6-16 6-18 0Zm4 7q5 4 10 0m-7 5q2 2 4 0M2 21q2 1 5-1 5 3 10 0 3 2 5 1"/></symbol>
+      <symbol id="temp-icon" viewBox="0 0 24 24"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0Zm3-5v7"/></symbol>
+      <symbol id="battery-icon" viewBox="0 0 24 24"><path d="M2 7h20v13H2zM5 4h3m8 0h3M5 13h4m-2-2v4m8-2h4"/></symbol>
+      <symbol id="waypoint-icon" viewBox="0 0 24 24"><path d="M6 19h11a4 4 0 0 0 0-8H7a3 3 0 0 1 0-6h10"/><circle cx="19" cy="5" r="2"/><circle cx="4" cy="19" r="2"/></symbol>
+      <symbol id="bearing-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m17 7-3 7-7 3 3-7Z"/></symbol>
+      <symbol id="prop-icon" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="2.5"/><path d="M10 10Q4-1 14 2q6 1 0 8m.5 2q12 0 5 8-4 4-7-5.5M10 11q-12 1-5 9 4 4 7-5.5"/>
+      </symbol>
+    </svg>
+    <header class="mast">
+      <div class="wrap mast-inner">
+        <h1><svg class="brand" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+          <path d="M4 24a16.5 16.5 0 1 1 32 0M3 28q4 3 9 0 4-3 9 0 4 3 9 0 4-2 7 0M8 34q5-3 11 0t12 0" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/>
+          <path d="M11 22 28 10l-6 15-4-5Z" fill="currentColor"/>
+        </svg>Marine Instrument Lab</h1>
+        <nav aria-label="Workspace">
+          <a href="#simulator" aria-current="page"><svg class="icon"><use href="#dial-icon"/></svg>Simulator</a>
+          <a href="#library"><svg class="icon"><use href="#library-icon"/></svg>Device library</a>
+          <a href="#boats"><svg class="icon"><use href="#boat-icon"/></svg>My boats</a>
+        </nav>
+        <span id="link" role="status">Connecting</span>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div id="notice" role="alert" hidden></div>
+      <div id="simulator">
+        <div class="toolbar">
+          <a href="#boats" class="boat-title" title="Manage boats">
+            <svg class="icon"><use href="#boat-icon"/></svg><h2 id="boat-name">My Boat</h2><span class="chevron"></span>
+          </a>
+          <button id="traffic" type="button" aria-label="Network traffic" title="Network traffic">
+            <svg class="icon"><use href="#pulse-icon"/></svg><span>NMEA 2000</span><span class="client-count"><b id="clients">—</b> TCP</span>
+          </button>
+          <label class="scenario">Scenario<select id="scenario" aria-describedby="overlay" disabled></select></label>
+        </div>
+        <section id="helm" aria-label="Instrument dashboard"></section>
+        <p id="overlay"></p>
+        <section id="rack" aria-labelledby="bank-title">
+          <div class="section-head">
+            <div><h2 id="bank-title">Instruments <span id="total"></span></h2>
+              <p class="hint"><span id="online">—</span> online</p>
+            </div>
+            <a class="button" href="#library">Browse library</a>
+            <button id="add" class="primary" type="button" disabled>
+              <span aria-hidden="true">＋</span> Add device
+            </button>
+          </div>
+          <ul id="devices" aria-label="Simulated devices"></ul>
+          <p class="panel empty" id="empty">Connecting to simulator…</p>
+        </section>
+      </div>
+      <section id="library" hidden>
+        <div class="section-head">
+          <div><h2>Device library</h2><p class="hint">Simulated profiles · Adding to <strong id="destination"></strong></p></div>
+          <a href="#simulator" class="button">View boat</a>
+        </div>
+        <div class="filters">
+          <input type="search" id="search" aria-label="Search library" placeholder="Search models, functions or PGNs">
+          <select id="make" aria-label="Manufacturer"></select>
+          <select id="function" aria-label="Function"></select>
+        </div>
+        <div id="catalog"></div>
+      </section>
+      <section id="boats" hidden>
+        <div class="section-head">
+          <div><h2>My boats</h2><p class="hint">Saved on this simulator. Only the active boat sends data.</p></div>
+          <button type="button" data-boat="import">Import</button>
+          <button type="button" class="primary" data-boat="create">＋ New boat</button>
+        </div>
+        <div id="fleet"></div>
+      </section>
+      <footer>Simulated data only <span id="revision"></span></footer>
+    </main>
+
+    <dialog id="network" aria-labelledby="traffic-title" class="traffic">
+          <div class="section-head">
+            <h2 id="traffic-title">Recent PGNs</h2>
+            <button id="pause" type="button" aria-pressed="false">Pause</button>
+            <form method="dialog"><button>Close</button></form>
+          </div>
+          <div class="log" tabindex="0" role="region" aria-label="Recent network messages">
+            <table>
+              <thead><tr><th>Time (UTC)</th><th>Source</th><th>PGN</th></tr></thead>
+              <tbody id="recent"></tbody>
+            </table>
+            <p class="empty" id="quiet">Waiting for traffic…</p>
+          </div>
+    </dialog>
+
+    <dialog id="boat-editor" aria-labelledby="boat-heading">
+      <form id="boat-form">
+        <div class="dialog-head"><h2 id="boat-heading"></h2></div>
+        <fieldset id="boat-controls">
+          <label id="file-row">Boat file<input id="boat-file" type="file" accept=".json,application/json"></label>
+          <label id="name-row">Boat name<input id="name" maxlength="60" autocomplete="off" required></label>
+          <p class="hint" id="boat-info"></p>
+        </fieldset>
+        <div class="dialog-foot">
+          <p id="boat-error" role="alert" hidden></p>
+          <div class="actions">
+            <button type="button" id="boat-cancel">Cancel</button>
+            <button type="submit" class="primary" id="boat-save"></button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="editor" aria-labelledby="editor-title">
+      <form id="form" autocomplete="off">
+        <div class="dialog-head">
+          <p class="eyebrow" id="kind"></p>
+          <h2 id="editor-title"></h2>
+        </div>
+        <fieldset id="controls">
+          <label id="choose">Profile<select id="profile"></select></label>
+          <div id="fields"></div>
+        </fieldset>
+        <div class="dialog-foot">
+          <p id="problem" role="alert" hidden></p>
+          <div class="actions">
+            <button type="button" id="cancel">Cancel</button>
+            <button type="submit" class="primary" id="save"></button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+    <p id="feedback" role="status"></p>
+  </body>
+</html>

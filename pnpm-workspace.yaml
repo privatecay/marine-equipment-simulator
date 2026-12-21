@@ -1,0 +1,9 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+
+allowBuilds:
+  "@canboat/canboatjs": true
+  "@serialport/bindings-cpp": false
+  es5-ext: false
+  esbuild: true

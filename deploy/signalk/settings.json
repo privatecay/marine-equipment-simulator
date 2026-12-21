@@ -1,0 +1,26 @@
+{
+  "interfaces": {},
+  "ssl": false,
+  "security": {
+    "strategy": "./tokensecurity"
+  },
+  "pipedProviders": [
+    {
+      "id": "lab",
+      "enabled": true,
+      "pipeElements": [
+        {
+          "type": "providers/simple",
+          "options": {
+            "type": "NMEA2000",
+            "subOptions": {
+              "type": "ydwg02-canboatjs",
+              "host": "nmea-simulator",
+              "port": "2223"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!packages/nmea-sim/package.json
+!packages/nmea-sim/tsconfig.json
+!packages/nmea-sim/src/*.ts
+!apps/simulator/package.json
+!apps/simulator/tsconfig.json
+!apps/simulator/src/*.ts
+!apps/simulator/public/*
+**/*.test.ts
