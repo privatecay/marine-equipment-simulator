@@ -169,7 +169,15 @@ export async function startSimulator({ directory, password, host = "0.0.0.0", ht
     tcpPort: gateway.port,
     async close() {
       clearInterval(timer);
-      await Promise.all([gateway.close(), new Promise<void>(resolve => server.close(() => resolve()))]);
+      const httpClosed = new Promise<void>(resolve => server.close(() => resolve()));
+      // Node can wait for a browser's speculative connection to send its first
+      // request. Give active requests time to finish, then close remaining sockets.
+      const drain = setTimeout(() => server.closeAllConnections(), 2000);
+      try {
+        await Promise.all([gateway.close(), httpClosed]);
+      } finally {
+        clearTimeout(drain);
+      }
     },
   };
 }

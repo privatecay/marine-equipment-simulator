@@ -30,7 +30,15 @@ jobs:
       - run: pnpm test
       - run: sh scripts/test-simulator-update.sh
       - run: pnpm exec playwright install --with-deps chromium webkit
-      - run: pnpm test:e2e
+      - id: e2e
+        run: pnpm test:e2e
+      - name: Save Playwright traces and error contexts
+        if: failure() && steps.e2e.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: playwright-failures-${{ github.run_attempt }}
+          path: test-results/
+          retention-days: 7
       - name: Exercise standalone container, persistence and Signal K
         run: |
           docker build -f deploy/simulator/Dockerfile -t marine-instrument-lab:check .

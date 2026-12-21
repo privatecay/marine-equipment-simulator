@@ -7,6 +7,7 @@ export default defineConfig({
   workers: 1,
   use: {
     headless: true,
+    trace: process.env.CI ? "retain-on-failure" : "off",
     viewport: { width: 390, height: 844 },
   },
   projects: [

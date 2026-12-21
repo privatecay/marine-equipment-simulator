@@ -7,6 +7,30 @@ import { once } from "node:events";
 import { test, expect } from "@playwright/test";
 import { startSimulator } from "../apps/simulator/dist/server.js";
 
+test("shutdown does not wait for Chromium to use a preconnected HTTP socket", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lab-shutdown-"));
+  const host = "127.0.0.1";
+  const server = await startSimulator({ directory, host, httpPort: 0, tcpPort: 0 });
+  const spare = createConnection(server.httpPort, host);
+  let forced = false;
+  try {
+    await once(spare, "connect");
+    // Complete a second request so the listener has accepted the unused connection.
+    const response = await fetch(`http://${host}:${server.httpPort}/health`);
+    expect(await response.json()).toEqual({ ok: true });
+  } finally {
+    const watchdog = setTimeout(() => {
+      forced = true;
+      spare.destroy();
+    }, 4000);
+    await server.close();
+    clearTimeout(watchdog);
+    spare.destroy();
+    await rm(directory, { recursive: true, force: true });
+  }
+  expect(forced, "shutdown required closing the client first").toBe(false);
+});
+
 test("the helm follows simulated traffic and a boat can be built, cloned and shared", async ({ page }) => {
   const directory = await mkdtemp(join(tmpdir(), "marine-lab-"));
   const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
@@ -167,13 +191,10 @@ test("adds an S270 alongside an existing generic ECU with a separate engine inst
   }
 });
 
-test("passwordless device management persists, emits RAW updates and rejects stale changes", async ({ browser }) => {
+test("passwordless device management persists, emits RAW updates and rejects stale changes", async ({ page }) => {
   const directory = await mkdtemp(join(tmpdir(), "nmea-manager-"));
   const settings = { directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 };
   let server = await startSimulator(settings);
-  const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-  });
   const url = () => `http://127.0.0.1:${server.httpPort}`;
   const client = createConnection(server.tcpPort, settings.host);
   let traffic = "";
@@ -181,7 +202,6 @@ test("passwordless device management persists, emits RAW updates and rejects sta
   try {
     await once(client, "connect");
     expect((await fetch(`${url()}/api/state`)).status).toBe(200);
-    const page = await context.newPage();
     await page.goto(url());
     const state = () => page.evaluate(async () => (await fetch("/api/state")).json());
     const initial = await state();
@@ -239,7 +259,6 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     }));
   } finally {
     client.destroy();
-    await context.close();
     await server.close();
     await rm(directory, { recursive: true, force: true });
   }
