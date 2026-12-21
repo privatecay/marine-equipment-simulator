@@ -383,9 +383,8 @@ function showFields(template) {
   const readings = element("div", undefined, "inputs");
   fields.append(element("h3", state.config.scenario === "fluctuating" ? "Baseline readings" : "Manual readings"), readings);
   for (const [key, spec] of Object.entries(state.profiles[device.role].fields)) {
-    const label = device.role === "switch" ? `${key.slice(2)} · ${spec.label}` : spec.label;
     const list = choices(device.role, key);
-    field(readings, list === fluids ? "Fluid" : label, `reading.${key}`, device.values[key], list ?? spec);
+    field(readings, list === fluids ? "Fluid" : spec.label, `reading.${key}`, device.values[key], list ?? spec);
   }
   if (state.config.scenario !== "normal") {
     fields.append(element("p", "The active scenario may override these readings on the bus.", "hint active"));

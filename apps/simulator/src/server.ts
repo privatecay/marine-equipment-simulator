@@ -26,6 +26,14 @@ const assets = new Map([
   ["/instruments.svg", "image/svg+xml"],
 ]);
 
+// The shared catalog can include equipment with no simulated sender.
+const library: typeof catalog = { version: catalog.version, manufacturers: Object.create(null) };
+for (const [make, models] of Object.entries(catalog.manufacturers)) {
+  const supported = Object.entries(models).filter(([, device]) =>
+    device.simulatedPGNs.length && Object.hasOwn(profiles, device.profile));
+  if (supported.length) library.manufacturers[make] = Object.fromEntries(supported);
+}
+
 type Change = { revision: number } & ({ config: BusConfig } | { boat: BoatAction });
 
 async function readState(req: IncomingMessage): Promise<Change> {
@@ -92,7 +100,7 @@ export async function startSimulator({ directory, password, host = "0.0.0.0", ht
         return json(401, { error: "Sign in as admin" });
       }
     }
-    if (path === "/library.json" && req.method === "GET") return json(200, catalog);
+    if (path === "/library.json" && req.method === "GET") return json(200, library);
     const asset = assets.get(path);
     if (asset && req.method === "GET") {
       try {

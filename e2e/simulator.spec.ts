@@ -19,6 +19,12 @@ test("the helm follows simulated traffic and a boat can be built, cloned and sha
     const dial = page.locator(".dial-number");
     await expect(dial).toHaveText("2450");
     await expect(page.locator(".tile").first()).toContainText("15.7ft");
+    await expect(page.locator(".channels dt")).toHaveText(
+      Array.from({ length: 14 }, (_, i) => `Channel ${i + 1}`));
+    await page.getByRole("button", { name: "Edit CZone Control 1, source 43" }).click();
+    await expect(page.getByRole("combobox", { name: "Channel 4", exact: true })).toHaveValue("0");
+    await page.locator("#cancel").click();
+    await expect(page.locator('#scenario option[value="bedtime-exception"]')).toHaveText("Anchored · channels 1–4 on");
     await page.locator("#scenario").selectOption("anchored-overnight");
     await expect(dial).toHaveText("0");
     await page.locator(".gauge").click();

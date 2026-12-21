@@ -28,8 +28,9 @@ the simulator and the data stream.
 1. **My boats** → **Clone** starts with a copy of the active boat. **New boat**
    starts empty. Both activate the new boat immediately, including for other
    users and TCP clients connected to the same simulator.
-2. In **Device library**, filter by manufacturer or function, or search for a
-   model or PGN. **Add to boat** opens the editor. Set the baseline readings,
+2. **Device library** lists only models the lab can simulate. Filter by
+   manufacturer or function, or search for a model or PGN. **Add to boat**
+   opens the editor. Set the baseline readings,
    power, timing and identity, then choose **Add device**. Multiple copies of a
    model get independent identities and settings.
 3. **Simulator** shows up to seven measurements from powered instruments,
@@ -37,7 +38,9 @@ the simulator and the data stream.
    source. The helm shows simulated samples, with depth in feet and temperature
    in °F. The editor uses metres and °C. A dash means no sample is available.
    Use the pulse button to see recent network traffic.
-4. Toggle instruments on or off in the list or choose a scenario. Each boat
+4. Toggle instruments on or off in the list or choose a scenario. Switch
+   channels are numbered; the simulator does not assume what is wired to
+   them. Channel scenarios affect switch instance 0. Each boat
    saves its own settings and scenario, not the momentary fluctuations. Activating
    a boat restarts its scenario clock. The gauge color bands are illustrative,
    not manufacturer operating limits.
@@ -56,6 +59,8 @@ Do not expose the manager or RAW stream to the public internet.
 The simulator UI and server are in `apps/simulator`. The reusable TypeScript
 engine in `packages/nmea-sim` uses CANboatJS. Both packages pin a commit of
 the public [device library](https://github.com/privatecay/device-library).
+For new equipment, follow the library's
+[equipment checklist](https://github.com/privatecay/device-library/blob/main/EQUIPMENT_SPEC.md).
 The catalog, editable fields and artwork are loaded locally, not fetched at runtime.
 To upgrade, change both package manifests to the same reviewed commit,
 run `pnpm install`, then commit the lockfile with the manifest changes.
