@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, it } from "vitest";
-import { defaultConfig, DeviceBus, parseYdwgLine, startGateway } from "./index.js";
+import { defaultConfig, DeviceBus, parseYdwgLine, startGateway, type GatewayFrame } from "./index.js";
 
 it("replies to fragmented directed discovery and broadcasts confirmations to both TCP clients", async () => {
   const config = defaultConfig();
@@ -39,6 +39,32 @@ it("replies to fragmented directed discovery and broadcasts confirmations to bot
   } finally {
     first.socket.destroy();
     second.socket.destroy();
+    await gateway.close();
+  }
+});
+
+it("records other frames as violations before passing them to an optional receive hook", async () => {
+  const received: GatewayFrame[] = [];
+  const gateway = await startGateway(0, {
+    discover: () => [],
+    command: () => [],
+    receive(frame) {
+      received.push(frame);
+      return ["18FF042B 27 99 1A 1F 5C 2A 00 00"];
+    },
+  }, "127.0.0.1");
+  const socket = createConnection(gateway.port, "127.0.0.1");
+  const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+  try {
+    await once(socket, "connect");
+    socket.write("1CFF000E 27 99 10 00 00 01 F1 08\r\n");
+    expect(parseYdwgLine((await lines.next()).value)).toMatchObject({ pgn: 65284, src: 43 });
+    expect(received).toEqual([{
+      pgn: 65280, src: 14, dst: 255, data: [0x27, 0x99, 0x10, 0, 0, 1, 0xf1, 8], line: "1CFF000E 27 99 10 00 00 01 F1 08",
+    }]);
+    expect(gateway.violations).toMatchObject([{ pgn: 65280 }]);
+  } finally {
+    socket.destroy();
     await gateway.close();
   }
 });

@@ -3,8 +3,9 @@ import {
   encode127505, encode127506Payload, encode127508, encode128259, encode128267, encode129026, encode129284Payload, encode130306, encode130312,
   encodeFastPacket, formatYdwgLine,
 } from "./codec.js";
+import type { CZoneSwitching } from "./czone.js";
 import { fluctuatingValues } from "./fluctuations.js";
-import type { VirtualBus } from "./gateway.js";
+import type { GatewayFrame, VirtualBus } from "./gateway.js";
 import { circuits, profiles, validateConfig, type BusConfig, type Device } from "./profiles.js";
 
 // Apply scenario changes once so live readings and the RAW encoder use the same sample.
@@ -28,7 +29,13 @@ function sample(d: Device, scenario: string, elapsed: number) {
   return values;
 }
 
-function frames(d: Device, seq: number, date: Date) {
+function channelsOf(values: Device["values"]) {
+  const channels: Record<number, number> = {};
+  circuits.forEach((_, i) => { channels[i + 1] = values[`ch${i + 1}`]!; });
+  return channels;
+}
+
+function frames(d: Device, seq: number, date: Date, czone?: CZoneSwitching) {
   const single = (prio: number, pgn: number, bytes: number[]) =>
     formatYdwgLine(prio, pgn, d.src, bytes, "R", 255, date);
   const v = d.values;
@@ -47,8 +54,11 @@ function frames(d: Device, seq: number, date: Date) {
   }
   switch (d.role) {
     case "switch": {
-      const channels: Record<number, number> = {};
-      circuits.forEach((_, i) => { channels[i + 1] = v[`ch${i + 1}`]!; });
+      const channels = channelsOf(v);
+      // In proprietary mode CZone circuits report only through 65284.
+      if (czone && d.instance === czone.config.bankInstance && !czone.reports(127501)) {
+        for (const c of czone.config.circuits) delete channels[c.channel];
+      }
       return [single(3, 127501, encode127501(d.instance, channels))];
     }
     case "battery": {
@@ -102,11 +112,30 @@ export class DeviceBus implements VirtualBus {
   private sequences = new Map<number, number>();
   private started: number;
   private config: BusConfig;
+  private nextCZoneStatus = 0;
 
-  constructor(config: BusConfig, private readonly onCommand: (config: BusConfig) => boolean, now = Date.now()) {
+  constructor(
+    config: BusConfig,
+    private readonly onCommand: (config: BusConfig) => boolean,
+    now = Date.now(),
+    private readonly czone?: CZoneSwitching,
+  ) {
     validateConfig(config);
+    const outside = czone?.config.circuits.find(c => c.channel > circuits.length);
+    if (outside) throw new Error(`CZone circuit ${outside.name} uses channel ${outside.channel}; the switch bank has ${circuits.length}.`);
     this.config = config;
     this.started = now;
+  }
+
+  /** The CZone Control 1: the powered switch bank the CZone circuits are mapped onto. */
+  private czoneDevice() {
+    const bank = this.czone?.config.bankInstance;
+    return bank === undefined ? undefined : this.active().find(d => d.role === "switch" && d.instance === bank);
+  }
+
+  private czoneStatus(device: Device, now: number, modules?: Iterable<number>) {
+    const values = sample(device, this.config.scenario, now - this.started);
+    return this.czone!.status(channelsOf(values), device.src, new Date(now), modules);
   }
 
   private active(dst = 255) {
@@ -128,11 +157,23 @@ export class DeviceBus implements VirtualBus {
   private transmit(device: Device, date: Date) {
     const values = sample(device, this.config.scenario, date.getTime() - this.started);
     this.samples.set(device.src, values);
-    return frames({ ...device, values }, this.sequence(device.src), date);
+    return frames({ ...device, values }, this.sequence(device.src), date, this.czone);
   }
 
   configure(config: BusConfig, now = Date.now()) {
     validateConfig(config);
+    // A channel edited in the manager acts like a CZone keypad press: status, but no command frame.
+    const before = this.czoneDevice();
+    const claims = this.reconfigure(config, now);
+    const after = this.czoneDevice();
+    if (this.czone?.config.reportOnChange && before && after && before.src === after.src) {
+      const modules = this.czone.changedModules(channelsOf(before.values), channelsOf(after.values));
+      if (modules.size) claims.push(...this.czoneStatus(after, now, modules));
+    }
+    return claims;
+  }
+
+  private reconfigure(config: BusConfig, now: number) {
     if (this.config.scenario !== config.scenario) {
       this.started = now;
       this.next.clear();
@@ -172,9 +213,8 @@ export class DeviceBus implements VirtualBus {
     });
   }
 
-  command(bank: number, changes: Record<number, number>) {
-    const device = this.active().find(d => d.role === "switch" && d.instance === bank);
-    if (!device) return [];
+  /** Saves channel changes. Returns the updated device, or nothing if saving failed. */
+  private setChannels(device: Device, changes: Record<number, number>) {
     const values = { ...device.values };
     for (const [ch, value] of Object.entries(changes)) {
       if (`ch${ch}` in values) values[`ch${ch}`] = value;
@@ -182,10 +222,43 @@ export class DeviceBus implements VirtualBus {
     const updated = { ...device, values };
     if (JSON.stringify(values) !== JSON.stringify(device.values)) {
       const config = { ...this.config, devices: this.config.devices.map(d => d === device ? updated : d) };
-      if (!this.onCommand(config)) return [];
+      if (!this.onCommand(config)) return;
       this.config = config;
     }
-    return this.transmit(updated, new Date());
+    return updated;
+  }
+
+  command(bank: number, changes: Record<number, number>, now = Date.now()) {
+    const device = this.active().find(d => d.role === "switch" && d.instance === bank);
+    if (!device) return [];
+    const czone = device === this.czoneDevice() ? this.czone : undefined;
+    if (czone && Object.keys(changes).some(ch => czone.onChannel(Number(ch))) && !czone.accepts(127502)) {
+      changes = Object.fromEntries(Object.entries(changes).filter(([ch]) => !czone.onChannel(Number(ch))));
+    }
+    const updated = this.setChannels(device, changes);
+    if (!updated) return [];
+    const lines = this.transmit(updated, new Date(now));
+    if (czone?.config.reportOnChange) {
+      const modules = czone.changedModules(channelsOf(device.values), channelsOf(updated.values));
+      if (modules.size) lines.push(...this.czoneStatus(updated, now, modules));
+    }
+    return lines;
+  }
+
+  /** CZone 65280 on/off commands; the gateway has already recorded them as violations. */
+  receive(frame: GatewayFrame, now = Date.now()) {
+    const device = this.czoneDevice();
+    if (!this.czone || frame.pgn !== 65280 || !device) return [];
+    const result = this.czone.receive(frame.src, frame.data, now);
+    if (!result) return [];
+    const { channel, statusModule } = result.circuit;
+    if (device.values[`ch${channel}`] === (result.on ? 1 : 0)) return [];
+    const updated = this.setChannels(device, { [channel]: result.on ? 1 : 0 });
+    if (!updated || !this.czone.config.reportOnChange) return [];
+    return [
+      ...this.czoneStatus(updated, now, [statusModule]),
+      ...(this.czone.reports(127501) ? this.transmit(updated, new Date(now)) : []),
+    ];
   }
 
   tick(now = Date.now()) {
@@ -196,6 +269,14 @@ export class DeviceBus implements VirtualBus {
       if (now < due) continue;
       this.next.set(d.src, now - ((now - due) % d.periodMs) + d.periodMs);
       lines.push(...this.transmit(d, date));
+    }
+    if (this.czone) {
+      this.czone.expire(now);
+      const device = this.czoneDevice();
+      if (device && now >= this.nextCZoneStatus) {
+        this.nextCZoneStatus = now + this.czone.config.statusPeriodMs;
+        lines.push(...this.czoneStatus(device, now));
+      }
     }
     return lines;
   }

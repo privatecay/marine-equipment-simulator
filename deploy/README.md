@@ -92,6 +92,15 @@ mv docker-compose.override.yml docker-compose.override.yml.disabled
 docker compose up -d --wait
 ```
 
+## CZone switching
+
+To accept CZone 65280 on/off commands (0.1.6 or newer), add `SIM_CZONE=proprietary`
+or `SIM_CZONE=standard` to `.env` and recreate the container with
+`docker compose up -d --wait`. For your own circuits, put a JSON file in the
+data directory and add `SIM_CZONE_CONFIG=/data/czone.json`. See
+[CZone switching](../README.md#czone-switching-experimental). Keep the lab
+off any network bridged to a real CAN bus.
+
 ## Updates
 
 **Catalog:** After GitHub Pages publishes the Device Library feed, the lab

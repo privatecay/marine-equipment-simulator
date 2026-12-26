@@ -129,6 +129,52 @@ for the PV input. The Orion uses the same output-first order. The IP43 uses
 bank order. Each virtual device has one source address. The default 1500 ms
 period is a lab setting, not a measured GX transmission rate.
 
+### CZone switching (experimental)
+
+Set `SIM_CZONE=standard` or `SIM_CZONE=proprietary` to let RAW clients switch
+CZone circuits on the switch bank at instance 0 (the CZone Control 1) with
+BEP's proprietary PGN 65280. The simulator reports circuit status on PGN 65284
+every second and on every change. It is off by default.
+
+| Mode | Accepts | Reports |
+|---|---|---|
+| `standard` | 65280 and 127502 | 65284 and 127501 |
+| `proprietary` | 65280 only | 65284 only; CZone channels read as unavailable in 127501 |
+
+Only on (`F1`, `40`) and off (`F2`, `40`) are supported; dimming is not.
+A command is `1CFF00ss 27 99 <circuit ID> 00 00 <sender> <operation> 08`,
+sent as two frames. Each circuit is mapped to a switch channel, which holds its
+state. Toggling that channel in the simulator acts like a keypad press: it
+reports status without a command frame. The built-in circuits are:
+
+| Circuit | Circuit ID | Status module | Bit | Channel |
+|---|---|---|---|---|
+| Bimini | `0x10` | `0x1A` | 4 | 13 |
+| Deck | `0x11` | `0x1C` | 14 | 14 |
+
+The status modules, bits and other status bits come from captured traffic in
+[signalk-czone](https://github.com/mattsmitchell/signalk-czone) (commit
+`e4facaa`, MIT). The circuit IDs and channels are invented. To use your own
+circuits, set `SIM_CZONE_CONFIG` to a JSON file in the data directory, for
+example `/data/czone.json`. Use the same fields as `CZONE_SEED` in
+`packages/nmea-sim/src/czone.ts`.
+
+The protocol has not been verified on a real boat. These timings and values
+are assumptions, each a field in the file:
+
+- **`sequenceKey`:** a command's frames are matched by source, circuit ID and sender.
+- **`sequenceTimeoutMs`:** an incomplete command is dropped after 1 s.
+- **`statusPeriodMs` and `reportOnChange`:** status is sent every second and on every change.
+- **`statusByte`:** status byte 3 is `0x1F`.
+- **`modes`:** which PGNs each mode accepts and reports.
+
+Replace them with captures from a boat when you have them.
+
+65280 is not one of the PGNs the RAW gateway forwards, so each frame is
+recorded as a violation and logged as expected for CZone testing. Malformed or
+out-of-order frames are logged and ignored. Use this on a lab network only,
+never on a real CAN bus.
+
 ## Development
 
 The Lab is one package, `@privatecay/marine-instrument-lab`, with two entry points:
@@ -157,6 +203,9 @@ To update manually, run `pnpm library:update <full-commit-sha>` and commit
 `package.json` with `pnpm-lock.yaml`.
 Register new roles in `profiles.ts` and add any missing message encoders
 and tests. The engine tests check the PGNs emitted for every simulated profile.
+The RAW gateway records client frames other than ISO requests and 127502 as
+violations. An embedding bus can implement the optional `receive` hook to
+process them anyway, for example to emulate proprietary commands.
 
 Run `pnpm test` for engine and discovery tests. For browser and server tests, run
 `pnpm exec playwright install chromium webkit` then `pnpm test:e2e`.

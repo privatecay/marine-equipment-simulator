@@ -8,6 +8,8 @@ services:
     cap_drop: [ALL]
     environment:
       SIM_CATALOG_SYNC: "${SIM_CATALOG_SYNC:-on}"
+      SIM_CZONE: "${SIM_CZONE:-off}"
+      SIM_CZONE_CONFIG: "${SIM_CZONE_CONFIG:-}"
     ports:
       # Passwordless by default. Restrict access to trusted clients.
       - "${SIM_HTTP_BIND:-127.0.0.1:8080}:8080"

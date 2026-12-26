@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import {
-  DeviceBus, profiles, scenarios, startGateway, validateConfig, type BusConfig,
+  CZoneSwitching, DeviceBus, profiles, scenarios, startGateway, validateConfig, type BusConfig, type CZoneOptions,
 } from "../../../packages/nmea-sim/dist/index.js";
 import { active, changeBoat, loadFleet, updateActive, type BoatAction, type Fleet } from "./boats.js";
 import { startCatalog } from "./catalog-sync.js";
@@ -22,6 +22,8 @@ interface Settings {
   httpPort?: number;
   tcpPort?: number;
   catalogFetch?: typeof fetch;
+  /** CZone switching on the switch bank; off when omitted. */
+  czone?: CZoneOptions;
 }
 
 const assets = new Map([
@@ -51,7 +53,7 @@ async function readState(req: IncomingMessage): Promise<Change> {
 
 export async function startSimulator({
   directory, password, host = "0.0.0.0", rawHost = host, httpPort = 8080, tcpPort = 2223,
-  bonjour, bonjourName, catalogFetch,
+  bonjour, bonjourName, catalogFetch, czone: czoneOptions,
 }: Settings) {
   if (password !== undefined && password.length < 12) throw new Error("Set a simulator password of at least 12 characters");
   const auth = password === undefined ? null : Buffer.from(`Basic ${Buffer.from(`admin:${password}`).toString("base64")}`);
@@ -77,11 +79,13 @@ export async function startSimulator({
   }
   if (!existing && !save(state)) throw new Error("Simulator data directory is not writable");
   const onCommand = (config: BusConfig) => save(updateActive(state, { config }));
-  let bus = new DeviceBus(active(state).config, onCommand);
+  const czone = czoneOptions && new CZoneSwitching(czoneOptions);
+  let bus = new DeviceBus(active(state).config, onCommand, Date.now(), czone);
   // Keep TCP connections open while switching to a fresh simulation clock and samples.
   const gateway = await startGateway(tcpPort, {
     discover: (pgn, dst) => bus.discover(pgn, dst),
     command: (bank, changes) => bus.command(bank, changes),
+    receive: frame => bus.receive(frame),
   }, rawHost);
 
   const latestRelease = releaseChecker();
@@ -168,7 +172,7 @@ export async function startSimulator({
       if ("config" in change) {
         gateway.send(bus.configure(change.config));
       } else if (change.boat.action !== "rename") {
-        bus = new DeviceBus(active(state).config, onCommand);
+        bus = new DeviceBus(active(state).config, onCommand, Date.now(), czone);
         gateway.recent.length = 0;
         gateway.send(bus.discover(60928, 255));
       }

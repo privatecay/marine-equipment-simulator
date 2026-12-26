@@ -2,9 +2,19 @@ import net from "node:net";
 import { once } from "node:events";
 import { parseYdwgLine } from "./codec.js";
 
+export interface GatewayFrame {
+  pgn: number;
+  src: number;
+  dst: number;
+  data: number[];
+  line: string;
+}
+
 export interface VirtualBus {
   discover(pgn: 60928 | 126996, dst: number): string[];
   command(bank: number, changes: Record<number, number>): string[];
+  /** Any other client frame, after it has been recorded as a violation. */
+  receive?(frame: GatewayFrame): string[];
 }
 
 /** A virtual YDWG-02 server only. Never opens an outbound connection or a CAN interface. */
@@ -29,7 +39,7 @@ export async function startGateway(port: number, bus: VirtualBus, host = "0.0.0.
   function receive(line: string, socket: net.Socket) {
     const frame = parseYdwgLine(line);
     if (!frame) return;
-    const { pgn, dst, data } = frame;
+    const { pgn, src, dst, data } = frame;
     if (pgn === 59904 && data.length >= 3) {
       const requested = data[0]! | (data[1]! << 8) | (data[2]! << 16);
       if (requested === 60928 || requested === 126996) send(bus.discover(requested, dst), [socket]);
@@ -43,6 +53,7 @@ export async function startGateway(port: number, bus: VirtualBus, host = "0.0.0.
     } else {
       violations.push({ pgn, line, timestamp: new Date().toISOString() });
       if (violations.length > 100) violations.shift();
+      if (bus.receive) send(bus.receive({ pgn, src, dst, data, line }));
     }
   }
 
