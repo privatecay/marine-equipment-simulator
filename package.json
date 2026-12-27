@@ -34,7 +34,7 @@
   "dependencies": {
     "@canboat/canboatjs": "3.20.0",
     "@homebridge/ciao": "^1.4.2",
-    "@privatecay/device-library": "https://codeload.github.com/privatecay/device-library/tar.gz/5de09170f393d3d44aa43ee72fcc4132715c3635"
+    "@privatecay/device-library": "https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

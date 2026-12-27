@@ -103,8 +103,12 @@ function roleName(role) {
   return group.charAt(0).toUpperCase() + group.slice(1);
 }
 
+const onOff = ["Off", "On"];
+const isChannel = key => /^ch\d+$/.test(key);
+
 function choices(role, key) {
   if (role === "switch") return switchStates;
+  if (isChannel(key) && state.profiles[role].fields[key]?.max === 1) return onOff;
   if (role === "tank" && key === "fluid") return fluids;
 }
 
@@ -158,13 +162,19 @@ function schedule(use, device) {
   return "On request";
 }
 
-// "Channels 1–14", or a list of fields by name.
+function numbers(list) {
+  const contiguous = list.every((n, i) => i === 0 || n === list[i - 1] + 1);
+  return contiguous && list.length > 2 ? `${list[0]}–${list.at(-1)}` : list.join(", ");
+}
+
+// "Channels 1–12, dimming 7–12", or a list of fields by name.
 function describeFields(role, keys) {
-  const channels = keys.map(key => /^ch(\d+)$/.exec(key)?.[1]).map(Number);
-  if (role !== "switch" || !keys.length || channels.some(Number.isNaN)) return keys.map(key => fieldName(role, key)).join(", ");
-  const contiguous = channels.every((n, i) => i === 0 || n === channels[i - 1] + 1);
-  const list = contiguous && channels.length > 2 ? `${channels[0]}–${channels.at(-1)}` : channels.join(", ");
-  return `Channel${channels.length === 1 ? "" : "s"} ${list}`;
+  const numbered = prefix => keys.map(key => new RegExp(`^${prefix}(\\d+)$`).exec(key)?.[1]).filter(Boolean).map(Number);
+  const channels = numbered("ch");
+  const dimming = numbered("dim");
+  if (!channels.length || channels.length + dimming.length !== keys.length) return keys.map(key => fieldName(role, key)).join(", ");
+  const text = `Channel${channels.length === 1 ? "" : "s"} ${numbers(channels)}`;
+  return dimming.length ? `${text}, dimming ${numbers(dimming)}` : text;
 }
 
 function pgnHeading(use, device) {
@@ -181,8 +191,9 @@ function pgnHeading(use, device) {
 function identityValue(device, key) {
   if (key === "label") return device.label ?? "Not set";
   if (key === "channelLabels") {
-    const named = state.profiles[device.role].pgns.find(use => use.pgn === 127501).fields
-      .filter(channel => channelName(device, channel) && pgnUses(device).some(use => use.pgn === 127501 && use.fields.includes(channel)));
+    const reported = pgnUses(device).filter(use => use.schedule === "device").flatMap(use => use.fields);
+    const named = Object.keys(state.profiles[device.role].fields)
+      .filter(key => isChannel(key) && reported.includes(key) && channelName(device, key));
     return named.length ? `${named.length} channel${named.length === 1 ? "" : "s"} named` : "None set";
   }
   return String(device[key]);
@@ -233,7 +244,7 @@ function deviceRow(device, index) {
       group.append(element("p", `Also carries ${describeFields(role, use.fields)}`, "pgn-carries"));
     }
     if (keys.length) {
-      const readings = element("dl", undefined, role === "switch" ? "readings channels" : "readings");
+      const readings = element("dl", undefined, keys.some(isChannel) ? "readings channels" : "readings");
       readings.setAttribute("aria-label", live ? "Live readings" : "Manual readings");
       for (const key of keys) {
         shown.add(key);
@@ -247,7 +258,7 @@ function deviceRow(device, index) {
           reading.title = `Manual reading: ${value}`;
         }
         if (unavailable) reading.title = switchStates[value];
-        if (role === "switch") reading.dataset.state = value;
+        if (isChannel(key)) reading.dataset.state = value;
         const term = element("dt", fieldName(role, key));
         const name = channelName(device, key);
         if (name) term.append(element("span", name, "circuit-name"));
@@ -541,6 +552,27 @@ function field(group, label, name, value, settings) {
   group.append(wrapper);
 }
 
+// One switch channel: its editable name beside its state.
+function channelRow(group, device, key, title) {
+  const row = element("div", undefined, "channel-row");
+  const name = element("input");
+  name.name = `channelLabel.${key}`;
+  name.value = device.channelLabels?.[key] ?? "";
+  name.maxLength = state.labelLimits.channelLabel;
+  name.pattern = "[ -~]*";
+  name.placeholder = czoneCircuit(device, key)?.name ?? "Unnamed";
+  name.title = `Up to ${state.labelLimits.channelLabel} printable ASCII characters.`;
+  name.setAttribute("aria-label", `${title} label`);
+  const status = element("select");
+  options(status, Object.entries(choices(device.role, key)));
+  status.name = `reading.${key}`;
+  status.value = device.values[key];
+  status.required = true;
+  status.setAttribute("aria-label", title);
+  row.append(element("span", title, "channel-title"), name, status);
+  group.append(row);
+}
+
 // An optional label; blank means none is sent.
 function textField(group, label, name, value, maxLength, placeholder) {
   const wrapper = element("label", label);
@@ -584,20 +616,35 @@ function showFields(template) {
       element("p", `PROTOCOLS=${can.PROTOCOLS} · ENGINE_CAN_SPEED=${can.ENGINE_CAN_SPEED} (kbit/s)`, "hint"),
       element("p", "At zero RPM the gateway reports zero fuel rate and load.", "hint"));
   }
+  if (state.profiles[device.role].pgns.some(use => use.pgn === 61184)) {
+    fields.append(element("h3", "Simulated VE.Can digital switching"),
+      element("p", "Channels report and accept Victron's digital switching registers (0xDF07 status, 0xDF08 on/off and dimming) " +
+        "on PGN 61184, as Venus OS uses for STAR controllers. Safiery doesn't publish its messages: channel numbering from 0, " +
+        "the status period and the label layout are assumptions. No 127501 switch bank is sent.", "hint"));
+  }
   fields.append(element("h3", state.config.scenario === "fluctuating" ? "Baseline readings" : "Manual readings"));
+  const named = hasChannelLabels(device.role);
+  if (named) {
+    const czone = state.czone && device.instance === state.czone.bankInstance;
+    fields.append(element("p", `Name each channel and set its state. Names are sent as PGN 130060 labels every ${
+      state.labelPeriodMs / 1000} s and when asked.${czone ? " A blank name keeps the CZone circuit name shown in grey." : ""}`, "hint"));
+  }
   const placed = new Set();
   for (const use of pgnUses(device).filter(use => use.schedule === "device" || use.schedule === "czone")) {
     const keys = use.fields.filter(key => !placed.has(key));
     if (!keys.length) continue;
+    const rows = element("div", undefined, "channel-rows");
     const readings = element("div", undefined, "inputs");
-    fields.append(element("h4", `PGN ${use.pgn} · ${use.name}`), readings);
+    fields.append(element("h4", `PGN ${use.pgn} · ${use.name}`), rows, readings);
     for (const key of keys) {
       placed.add(key);
       const spec = state.profiles[device.role].fields[key];
+      if (named && isChannel(key)) {
+        channelRow(rows, device, key, spec.label);
+        continue;
+      }
       const list = choices(device.role, key);
-      const name = channelName(device, key);
-      const label = list === fluids ? "Fluid" : name ? `${spec.label} · ${name}` : spec.label;
-      field(readings, label, `reading.${key}`, device.values[key], list ?? spec);
+      field(readings, list === fluids ? "Fluid" : spec.label, `reading.${key}`, device.values[key], list ?? spec);
     }
   }
   if (state.config.scenario !== "normal") {
@@ -605,20 +652,9 @@ function showFields(template) {
   }
 
   const labels = element("div", undefined, "inputs");
-  fields.append(element("h3", "Labels"), labels);
+  fields.append(element("h3", "Installer label"), labels);
   textField(labels, "Installer label", "label", device.label, state.labelLimits.label, "Not set");
   fields.append(element("p", "Sent in PGN 126998 as Installation Description #1, when asked and whenever you change it.", "hint"));
-  if (hasChannelLabels(device.role)) {
-    const channels = element("div", undefined, "inputs");
-    fields.append(element("h4", "Channel labels"), channels);
-    for (const key of Object.keys(device.values)) {
-      const czone = czoneCircuit(device, key)?.name;
-      textField(channels, `${fieldName(device.role, key)} label`, `channelLabel.${key}`, device.channelLabels?.[key],
-        state.labelLimits.channelLabel, czone ? `CZone: ${czone}` : "Not set");
-    }
-    fields.append(element("p", `Each named channel is sent as a PGN 130060 label for this bank's 127501 every ${state.labelPeriodMs / 1000} s and when asked.${
-      state.czone && device.instance === state.czone.bankInstance ? " A blank label keeps the CZone circuit name." : ""}`, "hint"));
-  }
 
   const timing = element("div", undefined, "inputs");
   fields.append(element("h3", "Transmission"), timing);
@@ -679,7 +715,7 @@ function readDevice() {
   const label = data.get("label").trim();
   if (label) device.label = label;
   if (hasChannelLabels(device.role)) {
-    const labels = Object.fromEntries(Object.keys(device.values)
+    const labels = Object.fromEntries(Object.keys(device.values).filter(isChannel)
       .map(key => [key, data.get(`channelLabel.${key}`).trim()]).filter(([, value]) => value));
     if (Object.keys(labels).length) device.channelLabels = labels;
   }

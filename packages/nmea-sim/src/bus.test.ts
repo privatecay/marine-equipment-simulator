@@ -2,7 +2,7 @@ import { FromPgn } from "@canboat/canboatjs";
 import { catalog, simulations } from "@privatecay/device-library";
 import { describe, expect, it } from "vitest";
 import {
-  defaultConfig, DeviceBus, ENGINE_GATEWAY, parseYdwgLine, profiles, splitFactoryInstruments, upgradeConfig, validateConfig,
+  defaultConfig, DeviceBus, ENGINE_GATEWAY, hasChannelLabels, parseYdwgLine, profiles, splitFactoryInstruments, upgradeConfig, validateConfig,
 } from "./index.js";
 
 const decode = (lines: string[]) => lines.map(line => parseYdwgLine(line)!);
@@ -280,7 +280,7 @@ describe("PGN map", () => {
       expect(new Set(periodic.map(use => use.pgn)), role).toEqual(new Set(decode(bus.tick(0)).map(f => f.pgn)));
       expect(periodic.flatMap(use => use.fields).sort(), role).toEqual(Object.keys(fields).sort());
       expect(pgns.filter(use => use.schedule !== "device").map(use => use.pgn), role)
-        .toEqual(role === "switch" ? [60928, 126996, 126998, 130060] : [60928, 126996, 126998]);
+        .toEqual(hasChannelLabels(role) ? [60928, 126996, 126998, 130060] : [60928, 126996, 126998]);
     }
   });
 

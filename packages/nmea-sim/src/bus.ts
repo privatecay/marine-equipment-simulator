@@ -7,8 +7,9 @@ import type { CZoneSwitching } from "./czone.js";
 import { fluctuatingValues } from "./fluctuations.js";
 import type { GatewayFrame, VirtualBus } from "./gateway.js";
 import {
-  circuits, ENGINE_GATEWAY, hasChannelLabels, profiles, validateConfig, type BusConfig, type Device,
+  circuits, DIGITAL_SWITCH, ENGINE_GATEWAY, hasChannelLabels, isChannel, profiles, validateConfig, type BusConfig, type Device,
 } from "./profiles.js";
+import { channelState, readVreg, VREG_PGN, vregLines, vregNack, type SwitchChannel } from "./vreg.js";
 
 /** How often channel labels repeat when CZone doesn't set its own period. */
 export const LABEL_PERIOD_MS = 5000;
@@ -32,6 +33,15 @@ function sample(d: Device, scenario: string, elapsed: number) {
   if (anchored && "rpm" in values) values.rpm = 0;
   if (d.role === ENGINE_GATEWAY && values.rpm === 0) values.fuelRate = values.load = 0;
   return values;
+}
+
+/** STAR-Power channels as VREG channels: chN at index N − 1, with dimN as its level if dimmable. */
+function switchChannels(values: Device["values"]): SwitchChannel[] {
+  return Object.keys(values).filter(isChannel).map(key => {
+    const n = Number(key.slice(2));
+    const level = values[`dim${n}`];
+    return { index: n - 1, on: values[key] === 1, ...(level !== undefined && { level }) };
+  });
 }
 
 function channelsOf(values: Device["values"]) {
@@ -105,6 +115,8 @@ function frames(d: Device, seq: number, date: Date, czone?: CZoneSwitching) {
         }), seq, date),
       ];
     }
+    case DIGITAL_SWITCH:
+      return channelState(d.src, switchChannels(v), date);
     default: throw new Error(`Unknown role ${d.role}`);
   }
 }
@@ -220,14 +232,15 @@ export class DeviceBus implements VirtualBus {
   }
 
   /**
-   * Names for the channels this bank reports in 127501: the saved label, else the CZone circuit
-   * name. In proprietary mode CZone channels aren't in 127501, so nothing names them.
+   * Names for the channels this device reports: the saved label, else the CZone circuit name. In
+   * proprietary mode CZone channels aren't in 127501, so nothing names them.
    */
   private channelLabels(device: Device): Array<[number, string]> {
     if (!hasChannelLabels(device.role)) return [];
-    const czone = device.instance === this.czone?.config.bankInstance ? this.czone : undefined;
-    return circuits.flatMap((_, i): Array<[number, string]> => {
-      const channel = i + 1;
+    const bank = device.role === "switch" && device.instance === this.czone?.config.bankInstance;
+    const czone = bank ? this.czone : undefined;
+    return Object.keys(profiles[device.role]!.fields).filter(isChannel).flatMap((key): Array<[number, string]> => {
+      const channel = Number(key.slice(2));
       const circuit = czone?.onChannel(channel);
       if (circuit && !czone!.reports(127501)) return [];
       const label = device.channelLabels?.[`ch${channel}`] ?? circuit?.name;
@@ -235,13 +248,18 @@ export class DeviceBus implements VirtualBus {
     });
   }
 
-  /** One 130060 per named channel: indicator N of 127501 bank B is instance field 1, parameter field N + 1. */
+  /**
+   * One 130060 per named channel. For a 127501 bank, indicator N of bank B is instance field 1,
+   * parameter field N + 1. For VE.Can digital switching the label is the channel's custom name
+   * (parameter field 0); using the VREG channel index as hardware channel ID is assumed.
+   */
   private labels(device: Device, date: Date) {
+    const vreg = device.role === DIGITAL_SWITCH;
     return this.channelLabels(device).flatMap(([channel, label]) => encodeFastPacket(6, 130060, device.src,
-      encode130060Payload({
-        hardwareChannelId: channel, pgn: 127501, instanceField: 1, instance: device.instance,
-        parameterField: channel + 1, label,
-      }), this.sequence(device.src), date));
+      encode130060Payload(vreg
+        ? { hardwareChannelId: channel - 1, pgn: VREG_PGN, parameterField: 0, label }
+        : { hardwareChannelId: channel, pgn: 127501, instanceField: 1, instance: device.instance, parameterField: channel + 1, label }),
+      this.sequence(device.src), date));
   }
 
   private configurationInfo(device: Device, date: Date) {
@@ -265,11 +283,15 @@ export class DeviceBus implements VirtualBus {
     });
   }
 
-  /** Saves channel changes. Returns the updated device, or nothing if saving failed. */
   private setChannels(device: Device, changes: Record<number, number>) {
+    return this.setValues(device, Object.fromEntries(Object.entries(changes).map(([ch, value]) => [`ch${ch}`, value])));
+  }
+
+  /** Saves reading changes. Returns the updated device, or nothing if saving failed. */
+  private setValues(device: Device, changes: Record<string, number>) {
     const values = { ...device.values };
-    for (const [ch, value] of Object.entries(changes)) {
-      if (`ch${ch}` in values) values[`ch${ch}`] = value;
+    for (const [key, value] of Object.entries(changes)) {
+      if (key in values) values[key] = value;
     }
     const updated = { ...device, values };
     if (JSON.stringify(values) !== JSON.stringify(device.values)) {
@@ -297,8 +319,12 @@ export class DeviceBus implements VirtualBus {
     return lines;
   }
 
-  /** CZone 65280 on/off commands; the gateway has already recorded them as violations. */
+  /**
+   * VE.Can digital switching requests and control (VREG on 61184) and CZone 65280 on/off commands.
+   * The gateway has already recorded both as violations.
+   */
   receive(frame: GatewayFrame, now = Date.now()) {
+    if (frame.pgn === VREG_PGN) return this.receiveVreg(frame, new Date(now));
     const device = this.czoneDevice();
     if (!this.czone || frame.pgn !== 65280 || !device) return [];
     const result = this.czone.receive(frame.src, frame.data, now);
@@ -311,6 +337,31 @@ export class DeviceBus implements VirtualBus {
       ...this.czoneStatus(updated, now, [statusModule]),
       ...(this.czone.reports(127501) ? this.transmit(updated, new Date(now)) : []),
     ];
+  }
+
+  /**
+   * Replies are broadcast. Requests may be broadcast, but only addressed requests are NACKed, and
+   * commands must be addressed to the device.
+   */
+  private receiveVreg(frame: GatewayFrame, date: Date) {
+    return this.active(frame.dst).filter(d => d.role === DIGITAL_SWITCH).flatMap(d => {
+      const channels = switchChannels(d.values);
+      const message = readVreg(frame.data, channels.length);
+      const addressed = frame.dst === d.src;
+      if (!message) return [];
+      if (message.kind === "request") {
+        if (message.nack === undefined) return vregLines(d.src, channels, message.registers, date);
+        return addressed ? [vregNack(d.src, frame.src, message.nack, undefined, date)] : [];
+      }
+      if (!addressed) return [];
+      if (message.kind === "nack") return [vregNack(d.src, frame.src, message.register, message.code, date)];
+      const { index, on, level } = message.change;
+      const changes: Record<string, number> = {};
+      if (on !== undefined) changes[`ch${index + 1}`] = on ? 1 : 0;
+      if (level !== undefined && `dim${index + 1}` in d.values) changes[`dim${index + 1}`] = level;
+      const updated = this.setValues(d, changes);
+      return updated ? channelState(d.src, switchChannels(updated.values).filter(c => c.index === index), date) : [];
+    });
   }
 
   tick(now = Date.now()) {

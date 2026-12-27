@@ -33,6 +33,7 @@ export const scenarios = {
 
 export const PGN_NAMES: Record<number, string> = {
   60928: "ISO Address Claim",
+  61184: "Proprietary, Addressed (Victron VREG)",
   65284: "CZone Switch Status",
   126996: "Product Information",
   126998: "Configuration Information",
@@ -83,6 +84,14 @@ const READINGS: Record<string, Array<[number, string[], { instanced?: boolean; n
 /** The YDEG-04, translating the Hyundai SeasAll S270's engine CAN to NMEA 2000. */
 export const ENGINE_GATEWAY = "yacht-devices-ydeg-04";
 READINGS[ENGINE_GATEWAY] = READINGS.engine!;
+/** Safiery STAR-Power: Victron VE.Can digital switching registers, not standard switch bank PGNs. */
+export const DIGITAL_SWITCH = "safiery-star-power";
+READINGS[DIGITAL_SWITCH] = [[61184, [], {
+  note: "VREG 0xDF07 status and 0xDF08 on/off and dimming per channel; also sent on change and on request",
+}]];
+
+/** Readings that are switch channels, and so can be named. */
+export const isChannel = (key: string) => /^ch\d+$/.test(key);
 
 function pgnUses(role: string, { fields, dcChannels }: Pick<Simulation, "fields" | "dcChannels">): PgnUse[] {
   const use = (pgn: number, keys: string[], schedule: PgnUse["schedule"], extra: Partial<PgnUse> = {}): PgnUse =>
@@ -93,7 +102,7 @@ function pgnUses(role: string, { fields, dcChannels }: Pick<Simulation, "fields"
       use(127508, [voltage, current], "device", { instanceOffset }),
     ])
     : READINGS[role]!.map(([pgn, keys, { instanced, note } = {}]) => use(pgn,
-      role === "switch" ? Object.keys(fields) : keys.filter(key => key in fields), "device",
+      role === "switch" || role === DIGITAL_SWITCH ? Object.keys(fields) : keys.filter(key => key in fields), "device",
       { ...(instanced && { instanceOffset: 0 }), ...(note && { note }) }));
   return [
     ...readings,
@@ -101,6 +110,9 @@ function pgnUses(role: string, { fields, dcChannels }: Pick<Simulation, "fields"
     use(126996, ["modelId", "serialCode"], "request"),
     use(126998, ["label"], "request", { note: "Installation Description #1" }),
     ...(role === "switch" ? [use(130060, ["channelLabels"], "labels", { note: "One label per named channel of 127501" })] : []),
+    ...(role === DIGITAL_SWITCH
+      ? [use(130060, ["channelLabels"], "labels", { note: "Custom name per named channel; channel index as hardware channel ID" })]
+      : []),
   ];
 }
 
@@ -113,7 +125,7 @@ function profile(role: string, src: number, uniqueNumber: number, serialCode = "
     ...definition,
     pgns: pgnUses(role, definition),
     template: { ...structuredClone(defaults), role, src, uniqueNumber, serialCode, instance: 0,
-      periodMs: definition.dcChannels ? 1500 : 1000, online: true },
+      periodMs: definition.dcChannels ? 1500 : role === DIGITAL_SWITCH ? 5000 : 1000, online: true },
   };
 }
 
@@ -134,6 +146,7 @@ export const profiles: Record<string, Profile> = {
   "victron-energy-smartsolar-mppt-100-30": profile("victron-energy-smartsolar-mppt-100-30", 72, 204820),
   "victron-energy-orion-xs-12-12-50": profile("victron-energy-orion-xs-12-12-50", 73, 204821),
   "victron-energy-smart-ip43-12-30-3-120-240v": profile("victron-energy-smart-ip43-12-30-3-120-240v", 74, 204822),
+  [DIGITAL_SWITCH]: profile(DIGITAL_SWITCH, 75, 300101, "STAR-75"),
   // Compatibility only: the original synthetic paired device is not a catalog model.
   environment: {
     template: {
@@ -156,7 +169,7 @@ export const circuits = Object.values(profiles.switch!.fields).map(field => fiel
 
 export function defaultConfig(): BusConfig {
   const devices = Object.values(profiles)
-    .filter(({ template, dcChannels }) => !dcChannels && template.role !== "environment" && template.role !== "engine")
+    .filter(({ template, dcChannels }) => !dcChannels && !["environment", "engine", DIGITAL_SWITCH].includes(template.role))
     .map(({ template }) => structuredClone(template));
   devices.push({ ...profiles.battery!.template, src: 22, instance: 1, serialCode: "LAB-22", uniqueNumber: 204813,
     values: { voltage: 12.88, current: 0, temperature: 24 } });
@@ -262,7 +275,7 @@ export function validateConfig(config: BusConfig): void {
     if (d.channelLabels !== undefined) {
       const labels = d.channelLabels;
       if (!labels || typeof labels !== "object" || Array.isArray(labels) || Object.entries(labels)
-        .some(([key, value]) => !Object.hasOwn(fields, key) || !text(value, LABEL_LIMITS.channelLabel))) {
+        .some(([key, value]) => !Object.hasOwn(fields, key) || !isChannel(key) || !text(value, LABEL_LIMITS.channelLabel))) {
         throw new Error(`Channel labels must be 1–${LABEL_LIMITS.channelLabel} printable ASCII characters.`);
       }
     }

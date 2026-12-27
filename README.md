@@ -139,6 +139,30 @@ for the PV input. The Orion uses the same output-first order. The IP43 uses
 bank order. Each virtual device has one source address. The default 1500 ms
 period is a lab setting, not a measured GX transmission rate.
 
+### Safiery STAR-Power digital switching
+
+Add the STAR-Power from the library. Channels 1–6 are 30 A on/off; channels 7–12
+are 10 A and dimmable (0–100 %). Name channels and set their state in **Edit**.
+
+Safiery publishes no message list. Venus OS 3.70 supports the STAR range natively
+over VE.Can, and Victron's *VE.Can registers* document (v24, page 0xDF) defines how
+such switching devices talk to it, so the simulator follows that:
+
+- Victron registers (VREGs) on PGN 61184 with header `66 99`, priority 7: 0xDF07
+  channel status and 0xDF08 on/off and dimming for each channel, broadcast every
+  5 s, on change and on request. 0xDF00–0xDF02, 0xDF05 and 0xDF06 are answered on
+  request (VREQ 0x0001). The 30 A channels are Toggle type; the 10 A channels are
+  Dimming type.
+- An addressed 0xDF08 write from a client switches or dims a channel and is
+  confirmed by broadcast. Addressed requests it can't serve get a NACK (0x0002).
+- Named channels go out as PGN 130060 custom names (parameter field 0).
+
+Assumed, because no source says: channel indexes start at 0, the 5 s status
+period, the channel index as the label's hardware channel ID, and the
+manufacturer (2046) and product (1224) codes in 60928 and 126996. No 127501
+switch bank is sent, so clients that only read standard switch banks won't see
+the channels.
+
 ### CZone switching (experimental)
 
 Set `SIM_CZONE=standard` or `SIM_CZONE=proprietary` to let RAW clients switch

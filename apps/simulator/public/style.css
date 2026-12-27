@@ -296,6 +296,10 @@ form { display: flex; flex-direction: column; max-height: 93dvh; }
 #fields h3:not(:first-child) { margin-top: 1.4rem; }
 #fields h4 { font: 600 .78rem var(--mono); color: var(--muted); margin: 1rem 0 .6rem; }
 #fields h3 + h4 { margin-top: 0; }
+.channel-rows { display: grid; gap: .45rem; }
+.channel-rows:not(:empty) + .inputs:not(:empty) { margin-top: 1rem; }
+.channel-row { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) 9rem; gap: .6rem; align-items: center; }
+.channel-title { font-size: .9rem; font-weight: 600; }
 .inputs { display: grid; gap: .9rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .inputs label { align-content: space-between; }
 .hint { margin-top: .65rem; }
@@ -376,6 +380,8 @@ form { display: flex; flex-direction: column; max-height: 93dvh; }
   .device-foot button { flex: 1; padding-inline: .4rem; }
   .inputs { gap: .7rem; }
   .inputs label { font-size: .85rem; }
+  .channel-row { grid-template-columns: minmax(0, 1fr) 6.5rem; gap: .3rem .5rem; }
+  .channel-title { grid-column: 1 / -1; font-size: .85rem; margin-top: .3rem; }
   .rate { padding-block: .25rem; }
 }
 @media (max-width: 370px) {

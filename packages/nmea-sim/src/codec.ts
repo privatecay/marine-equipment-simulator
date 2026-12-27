@@ -155,8 +155,9 @@ export function encode127501(bankInstance: number, channels: Record<number, numb
 export function encode130060Payload(opts: {
   hardwareChannelId: number;
   pgn: number;
-  instanceField: number;
-  instance: number;
+  /** Omitted when the labelled data has no instance; sent as not available. */
+  instanceField?: number;
+  instance?: number;
   parameterField: number;
   label: string;
 }): number[] {

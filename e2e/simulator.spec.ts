@@ -319,6 +319,49 @@ test("installer and channel labels are saved, shown with their PGNs and sent on 
   }
 });
 
+test("a STAR-Power is added, its channels named and switched, and reports over VE.Can registers", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "lab-star-"));
+  const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
+  const client = createConnection(server.tcpPort, "127.0.0.1");
+  let traffic = "";
+  client.on("data", bytes => { traffic += bytes; });
+  try {
+    await once(client, "connect");
+    await page.goto(`http://127.0.0.1:${server.httpPort}`);
+    await page.getByRole("link", { name: "Add from Library" }).click();
+    await page.getByRole("button", { name: "Add Safiery STAR-Power to boat" }).click();
+    await expect(page.getByRole("dialog")).toContainText("No 127501 switch bank is sent");
+    await expect(page.getByRole("combobox", { name: "Channel 1 (30 A)", exact: true }).locator("option")).toHaveText(["Off", "On"]);
+    await page.getByRole("combobox", { name: "Channel 1 (30 A)", exact: true }).selectOption("1");
+    await page.getByLabel("Channel 8 (10 A) label").fill("Galley");
+    await page.getByLabel("Channel 8 dimming (%)").fill("40");
+    await page.locator("#save").click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    const card = page.getByRole("listitem").filter({ hasText: "STAR-Power" });
+    await card.locator(".device-toggle").click();
+    const registers = card.getByRole("region", { name: "PGN 61184 Proprietary, Addressed (Victron VREG)" });
+    await expect(registers).toContainText("Every 5000 ms");
+    await expect(registers.locator("dt").first()).toHaveText("Channel 1 (30 A)");
+    await expect(registers.locator("dd").first()).toHaveText("On");
+    await expect(registers.locator("dt").nth(7)).toHaveText("Channel 8 (10 A)Galley");
+    await expect(card.getByRole("region", { name: "Identity and labels" })).toContainText("1 channel named");
+    // Channel 1 on (status 0x09) and channel 8 at 40 % from source 75.
+    await expect.poll(() => traffic).toContain("R 1CEFFF4B 66 99 07 DF 00 09 00 00");
+    await expect.poll(() => traffic).toContain("R 1CEFFF4B 66 99 08 DF 07 28 02 00");
+    // A GX turning channel 2 on: 0xDF08 addressed to source 75.
+    client.write("1CEF4B0E 66 99 08 DF 01 FF 01 00\r\n");
+    await expect.poll(() => traffic).toContain("R 1CEFFF4B 66 99 07 DF 01 09 00 00");
+    await expect(registers.locator("dd").nth(1)).toHaveText("On");
+    await page.locator("#traffic").click();
+    await expect(page.locator("#recent tr").filter({ hasText: "Victron VREG" }).first())
+      .toContainText("Channels 1–12, dimming 7–12");
+  } finally {
+    client.destroy();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("Victron chargers allocate whole channel ranges alongside the two shunts", async ({ page }) => {
   const directory = await mkdtemp(join(tmpdir(), "lab-chargers-"));
   const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });

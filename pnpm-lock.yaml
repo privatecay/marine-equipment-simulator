@@ -15,8 +15,8 @@ importers:
         specifier: ^1.4.2
         version: 1.4.2
       '@privatecay/device-library':
-        specifier: https://codeload.github.com/privatecay/device-library/tar.gz/5de09170f393d3d44aa43ee72fcc4132715c3635
-        version: https://codeload.github.com/privatecay/device-library/tar.gz/5de09170f393d3d44aa43ee72fcc4132715c3635
+        specifier: https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4
+        version: https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4
     devDependencies:
       '@playwright/test':
         specifier: ^1.66.1
@@ -210,8 +210,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@privatecay/device-library@https://codeload.github.com/privatecay/device-library/tar.gz/5de09170f393d3d44aa43ee72fcc4132715c3635':
-    resolution: {gitHosted: true, integrity: sha512-Q/U3aQ34H37L8PU+Sb5fHkWZre2Xyz/qI9Ew4IV9vjGLHrGgba/+VaCzpfE/10U41C4LIoWeSzBhl2BFjxeIXQ==, tarball: https://codeload.github.com/privatecay/device-library/tar.gz/5de09170f393d3d44aa43ee72fcc4132715c3635}
+  '@privatecay/device-library@https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4':
+    resolution: {gitHosted: true, integrity: sha512-sJVWR7W1t3/zi+/JaviU5r4HpccQ0TQVgNPiQbpSzw1L8T9ab+5Nhwfy7QR23V63PqiVmZNXq/iPE30sBJK7yQ==, tarball: https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4}
     version: 0.1.0
     engines: {node: '>=24'}
 
@@ -1145,7 +1145,7 @@ snapshots:
     dependencies:
       playwright: 1.66.1
 
-  '@privatecay/device-library@https://codeload.github.com/privatecay/device-library/tar.gz/5de09170f393d3d44aa43ee72fcc4132715c3635': {}
+  '@privatecay/device-library@https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4': {}
 
   '@rollup/rollup-android-arm-eabi@4.71.1':
     optional: true
