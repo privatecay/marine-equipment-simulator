@@ -227,8 +227,9 @@ and on manual dispatch. Once the library's Pages workflow succeeds on its
 current `main`, it opens or refreshes one review PR. Follow the compatibility
 run linked there before merging. This requires GitHub Actions to be allowed
 to create pull requests in the lab repo; no cross-repo write token is needed.
-To update manually, run `pnpm library:update <full-commit-sha>` and commit
-`package.json` with `pnpm-lock.yaml`.
+To update manually, run `pnpm library:update` for the latest commit on the
+library's `main`, or pass a full commit SHA. Commit `package.json` with
+`pnpm-lock.yaml`.
 Register new roles in `profiles.ts` and add any missing message encoders
 and tests. The engine tests check the PGNs emitted for every simulated profile.
 The RAW gateway records client frames other than ISO requests and 127502 as

@@ -2,10 +2,14 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { build } from "../apps/simulator/src/version.ts";
 
-const [sha, ...extra] = process.argv.slice(2);
-if (!/^[a-f0-9]{40}$/.test(sha ?? "") || extra.length) {
-  throw new Error("Usage: pnpm library:update <full Device Library commit SHA>");
+const [requested, ...extra] = process.argv.slice(2);
+if ((requested !== undefined && !/^[a-f0-9]{40}$/.test(requested)) || extra.length) {
+  throw new Error("Usage: pnpm library:update [full Device Library commit SHA, default: latest on main]");
 }
+const sha = requested ?? execFileSync("git",
+  ["ls-remote", "https://github.com/privatecay/device-library.git", "refs/heads/main"], { encoding: "utf8" })
+  .split(/\s/)[0];
+if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("Couldn't read the latest Device Library commit from GitHub.");
 const manifest = new URL("../package.json", import.meta.url);
 const before = readFileSync(manifest, "utf8");
 if (build.library === sha) {
