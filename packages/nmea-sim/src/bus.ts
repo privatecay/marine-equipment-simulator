@@ -14,25 +14,19 @@ import { channelState, readVreg, VREG_PGN, vregLines, vregNack, type SwitchChann
 /** How often channel labels repeat when CZone doesn't set its own period. */
 export const LABEL_PERIOD_MS = 5000;
 
-// Apply scenario changes once so live readings and the RAW encoder use the same sample.
-function sample(d: Device, scenario: string, elapsed: number) {
-  const values = scenario === "fluctuating" ? fluctuatingValues(d, elapsed) : { ...d.values };
-  const anchored = scenario === "anchored-overnight" || scenario === "bedtime-exception";
-  if (d.role === "switch" && d.instance === 0) {
-    if (anchored) {
-      values.ch1 = values.ch2 = 1;
-      values.ch3 = values.ch4 = scenario === "bedtime-exception" ? 1 : 0;
-    }
-    if (scenario === "bilge-cycle") values.ch7 = elapsed % 12000 < 4000 ? 1 : 0;
-  }
-  if (d.role === "battery" && d.instance === 0 && scenario === "battery-sag") {
-    values.voltage = Math.min(values.voltage!, Math.max(11.1, 11.92 - elapsed * 0.00003));
-    values.current = -28.4;
-  }
-  if (anchored && "speed" in values) values.speed = 0;
-  if (anchored && "rpm" in values) values.rpm = 0;
+// Sample once so live readings and the RAW encoder agree. Measurements fluctuate around the
+// saved readings; switches and settings stay exactly as set.
+function sample(d: Device, elapsed: number, steady: boolean) {
+  if (!steady) return fluctuatingValues(d, elapsed);
+  const values = { ...d.values };
   if (d.role === ENGINE_GATEWAY && values.rpm === 0) values.fuelRate = values.load = 0;
   return values;
+}
+
+export interface DeviceBusOptions {
+  czone?: CZoneSwitching;
+  /** Send the saved readings exactly, without fluctuation. For tests that check encodings. */
+  steady?: boolean;
 }
 
 /** STAR-Power channels as VREG channels: chN at index N − 1, with dimN as its level if dimmable. */
@@ -131,18 +125,22 @@ export class DeviceBus implements VirtualBus {
   private config: BusConfig;
   private nextCZoneStatus = 0;
   private nextLabels = 0;
+  private readonly czone?: CZoneSwitching;
+  private readonly steady: boolean;
 
   constructor(
     config: BusConfig,
     private readonly onCommand: (config: BusConfig) => boolean,
     now = Date.now(),
-    private readonly czone?: CZoneSwitching,
+    { czone, steady = false }: DeviceBusOptions = {},
   ) {
     validateConfig(config);
     const outside = czone?.config.circuits.find(c => c.channel > circuits.length);
     if (outside) throw new Error(`CZone circuit ${outside.name} uses channel ${outside.channel}; the switch bank has ${circuits.length}.`);
     this.config = config;
     this.started = now;
+    this.czone = czone;
+    this.steady = steady;
   }
 
   /** The CZone Control 1: the powered switch bank the CZone circuits are mapped onto. */
@@ -152,12 +150,11 @@ export class DeviceBus implements VirtualBus {
   }
 
   private czoneStatus(device: Device, now: number, modules?: Iterable<number>) {
-    const values = sample(device, this.config.scenario, now - this.started);
+    const values = sample(device, now - this.started, this.steady);
     return this.czone!.status(channelsOf(values), device.src, new Date(now), modules);
   }
 
   private active(dst = 255) {
-    if (this.config.scenario === "bus-silent") return [];
     return this.config.devices.filter(d => d.online && (dst === 255 || dst === d.src));
   }
 
@@ -177,7 +174,7 @@ export class DeviceBus implements VirtualBus {
   }
 
   private transmit(device: Device, date: Date) {
-    const values = sample(device, this.config.scenario, date.getTime() - this.started);
+    const values = sample(device, date.getTime() - this.started, this.steady);
     this.samples.set(device.src, values);
     return frames({ ...device, values }, this.sequence(device.src), date, this.czone);
   }
@@ -207,11 +204,6 @@ export class DeviceBus implements VirtualBus {
   }
 
   private reconfigure(config: BusConfig, now: number) {
-    if (this.config.scenario !== config.scenario) {
-      this.started = now;
-      this.next.clear();
-      this.samples.clear();
-    }
     const previous = new Map(this.active().map(d => [d.src, d]));
     this.config = config;
     const claims: string[] = [];

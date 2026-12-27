@@ -16,37 +16,16 @@ describe("virtual devices", () => {
     expect(roles).toEqual(Object.keys(profiles).filter(role => role !== "environment").sort());
     for (const { profile, simulatedPGNs } of simulated) {
       const device = profiles[profile]!.template;
-      const bus = new DeviceBus({ scenario: "normal", devices: [device] }, () => true, 0);
+      const bus = new DeviceBus({ devices: [device] }, () => true, 0);
       expect(new Set(decode(bus.tick(0)).map(frame => frame.pgn)), profile).toEqual(new Set(simulatedPGNs));
     }
-  });
-
-  it("reports live scenario samples without overwriting the boat's saved values", () => {
-    const config = defaultConfig();
-    const saved = structuredClone(config);
-    const bus = new DeviceBus(config, () => true, 0);
-    bus.tick(0);
-    expect(bus.liveReadings[66]).toMatchObject({ rpm: 2450 });
-    bus.configure({ ...config, scenario: "bedtime-exception" }, 1000);
-    bus.tick(1000);
-    expect(bus.liveReadings).toMatchObject({
-      43: { ch1: 1, ch2: 1, ch3: 1, ch4: 1 },
-      51: { speed: 0 }, 65: { speed: 0 }, 66: { rpm: 0, fuelRate: 0, load: 0 },
-    });
-    bus.configure({ ...config, scenario: "battery-sag" }, 2000);
-    bus.tick(3000);
-    expect(bus.liveReadings[21]).toMatchObject({ voltage: 11.89, current: -28.4 });
-    bus.configure({ ...config, scenario: "bus-silent" }, 4000);
-    bus.tick(4000);
-    expect(bus.liveReadings).toEqual({});
-    expect(config).toEqual(saved);
   });
 
   it("sends one YDEG-04 engine instance across rapid and dynamic messages without inventing a battery", () => {
     const engine = structuredClone(profiles[ENGINE_GATEWAY]!.template);
     engine.instance = 1;
-    const config = { scenario: "normal", devices: [engine] };
-    const bus = new DeviceBus(config, () => true, 0);
+    const config = { devices: [engine] };
+    const bus = new DeviceBus(config, () => true, 0, { steady: true });
     const parser = new FromPgn({ returnNulls: false, useCamel: false, resolveEnums: true, format: -1 });
     const readings = (ms: number) => bus.tick(ms).map(line => parser.parseString(line)).filter(Boolean);
     const instance = "Dual Engine Starboard";
@@ -57,15 +36,15 @@ describe("virtual devices", () => {
         "Alternator Potential": 14.2, "Engine Load": 58,
       } },
     ]);
-    bus.configure({ ...config, scenario: "anchored-overnight" }, 1000);
+    bus.configure({ devices: [{ ...engine, values: { ...engine.values, rpm: 0 } }] }, 1000);
     expect(readings(1000)).toMatchObject([
       { fields: { Speed: 0 } },
       { fields: { "Fuel Rate": 0, "Engine Load": 0, "Alternator Potential": 14.2 } },
     ]);
-    bus.configure({ ...config, scenario: "fluctuating" }, 2000);
-    readings(2000);
-    readings(8000);
-    const sample = bus.liveReadings[66]!;
+    const live = new DeviceBus(config, () => true, 0);
+    live.tick(0);
+    live.tick(6000);
+    const sample = live.liveReadings[66]!;
     expect(sample.rpm).toBeGreaterThan(2450);
     expect(sample.fuelRate).toBeGreaterThan(22.5);
     expect(sample.load).toBeGreaterThan(58);
@@ -75,7 +54,7 @@ describe("virtual devices", () => {
   it("reserves engine instances across legacy ECUs and YDEG-04 gateways", () => {
     const generic = profiles.engine!.template;
     const hyundai = { ...profiles[ENGINE_GATEWAY]!.template, src: 71 };
-    const config = { scenario: "normal", devices: [generic, hyundai] };
+    const config = { devices: [generic, hyundai] };
     expect(() => validateConfig(config)).toThrow("Duplicate engine instance 0");
     hyundai.instance = 1;
     validateConfig(config);
@@ -112,10 +91,19 @@ describe("virtual devices", () => {
     expect(upgradeConfig(upgraded)).toBe(upgraded);
   });
 
+  it("drops the retired scenario setting from boats saved with one", () => {
+    const config = defaultConfig();
+    const old = { ...config, scenario: "bus-silent" };
+    expect(() => validateConfig(old)).toThrow("Invalid device list");
+    const upgraded = upgradeConfig(old);
+    expect(upgraded).toEqual(config);
+    validateConfig(upgraded);
+  });
+
   it("varies actual RAW readings around fixed baselines without changing switches or persisting noise", () => {
     const config = defaultConfig();
     const saved = structuredClone(config);
-    const bus = new DeviceBus({ ...config, scenario: "fluctuating" }, () => { throw new Error("unexpected save"); }, 0);
+    const bus = new DeviceBus(config, () => { throw new Error("unexpected save"); }, 0);
     const depths = new Set<number>();
     const temperatures = new Set<number>();
     const switches = new Set<string>();
@@ -138,15 +126,12 @@ describe("virtual devices", () => {
     expect(temperatures.size).toBeGreaterThan(1);
     expect(switches.size).toBe(1);
     expect(config).toEqual(saved);
-    bus.configure(config, 120000);
-    expect(bus.liveReadings).toEqual({});
-    const fixed = decode(bus.tick(120000)).find(f => f.pgn === 128267)!;
-    expect(Buffer.from(fixed.data).readUInt32LE(1)).toBe(480);
+    const steady = decode(new DeviceBus(config, () => true, 0, { steady: true }).tick(120000)).find(f => f.pgn === 128267)!;
+    expect(Buffer.from(steady.data).readUInt32LE(1)).toBe(480);
   });
 
   it("respects device timing, stopped equipment, compass wrap and power changes", () => {
     const config = defaultConfig();
-    config.scenario = "fluctuating";
     const nav = config.devices.find(d => d.src === 51)!;
     nav.values.speed = nav.values.course = 0;
     nav.periodMs = 5000;
@@ -174,7 +159,7 @@ describe("virtual devices", () => {
     const sensor = config.devices.find(d => d.role === "multisensor")!;
     sensor.instance = 2;
     sensor.values = { depth: 12.34, temperature: -1.5, speed: 8.2 };
-    const bus = new DeviceBus(config, () => true, 0);
+    const bus = new DeviceBus(config, () => true, 0, { steady: true });
     const readings = (now: number) => decode(bus.tick(now)).filter(f => f.src === sensor.src);
     const batch = readings(0);
     expect(batch.map(f => f.pgn)).toEqual([128267, 130312, 128259]);
@@ -183,7 +168,7 @@ describe("virtual devices", () => {
     expect(batch[1]!.data.slice(1, 3)).toEqual([2, 0]);
     expect(Buffer.from(batch[1]!.data).readUInt16LE(3)).toBe(27165);
     expect(Buffer.from(batch[2]!.data).readUInt16LE(1)).toBe(422);
-    bus.configure({ ...config, scenario: "anchored-overnight" }, 100);
+    bus.configure({ devices: config.devices.map(d => d === sensor ? { ...d, values: { ...d.values, speed: 0 } } : d) }, 100);
     const anchored = readings(100);
     expect(anchored[2]!.data.slice(1, 3)).toEqual([0, 0]);
     expect(anchored[1]!.data.slice(1)).toEqual(batch[1]!.data.slice(1));
@@ -200,7 +185,7 @@ describe("virtual devices", () => {
     pair.values = { depth: 9.6, wind: 8.1, angle: 112 };
     pair.online = false;
     pair.periodMs = 750;
-    const old = { scenario: "normal", devices: [pair] };
+    const old = { devices: [pair] };
     const updated = splitFactoryInstruments(old);
     validateConfig(updated);
     expect(updated.devices).toMatchObject([
@@ -234,7 +219,7 @@ describe("virtual devices", () => {
     expect(decode(bus.configure(config, 1100))).toMatchObject([{ pgn: 60928, src: 21 }]);
   });
 
-  it("honors directed discovery, switch confirmations and silent scenarios", () => {
+  it("honors directed discovery and switch confirmations, and goes quiet with everything powered off", () => {
     const config = defaultConfig();
     const bus = new DeviceBus(config, () => true, 0);
     const product = decode(bus.discover(126996, 21));
@@ -244,22 +229,10 @@ describe("virtual devices", () => {
     expect(confirmation?.pgn).toBe(127501);
     expect(confirmation!.data[1]! & 3).toBe(0);
     expect(bus.command(1, { 1: 0 })).toEqual([]);
-    bus.configure({ ...config, scenario: "bus-silent" });
+    bus.configure({ devices: config.devices.map(d => ({ ...d, online: false })) });
     expect(bus.discover(60928, 255)).toEqual([]);
     expect(bus.command(0, { 1: 1 })).toEqual([]);
     expect(bus.tick()).toEqual([]);
-  });
-
-  it("overlays a sag without changing unrelated or saved readings", () => {
-    const config = defaultConfig();
-    const bus = new DeviceBus(config, () => true, 0);
-    const voltages = (now: number) => decode(bus.tick(now)).filter(f => f.pgn === 127508)
-      .map(f => Buffer.from(f.data).readInt16LE(1) / 100);
-    expect(voltages(0)).toEqual([12.74, 12.88]);
-    bus.configure({ ...config, scenario: "battery-sag" }, 1000);
-    expect(voltages(2000)).toEqual([11.89, 12.88]);
-    bus.configure(config, 2100);
-    expect(voltages(2100)).toEqual([12.74, 12.88]);
   });
 
   it("rejects ambiguous device identities and invalid readings", () => {
@@ -276,7 +249,7 @@ describe("PGN map", () => {
   it("lists exactly the PGNs each device sends at its period, with every reading in exactly one", () => {
     for (const [role, { template, pgns, fields }] of Object.entries(profiles)) {
       const periodic = pgns.filter(use => use.schedule === "device");
-      const bus = new DeviceBus({ scenario: "normal", devices: [template] }, () => true, 0);
+      const bus = new DeviceBus({ devices: [template] }, () => true, 0);
       expect(new Set(periodic.map(use => use.pgn)), role).toEqual(new Set(decode(bus.tick(0)).map(f => f.pgn)));
       expect(periodic.flatMap(use => use.fields).sort(), role).toEqual(Object.keys(fields).sort());
       expect(pgns.filter(use => use.schedule !== "device").map(use => use.pgn), role)

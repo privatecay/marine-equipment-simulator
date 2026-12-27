@@ -8,7 +8,7 @@ const frames = (lines: string[]) => lines.map(line => parseYdwgLine(line)!);
 function star(changes: Partial<(typeof profiles)[string]["template"]> = {}) {
   const device = { ...structuredClone(profiles[DIGITAL_SWITCH]!.template), ...changes };
   const saved: BusConfig[] = [];
-  const bus = new DeviceBus({ scenario: "normal", devices: [device] }, config => { saved.push(config); return true; }, 0);
+  const bus = new DeviceBus({ devices: [device] }, config => { saved.push(config); return true; }, 0);
   const vreg = (data: number[], { dst = device.src, src = 14 } = {}) =>
     bus.receive({ pgn: 61184, src, dst, data, line: "" }, 100);
   const values = () => (saved.at(-1)?.devices[0] ?? device).values;

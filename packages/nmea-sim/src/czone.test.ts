@@ -12,12 +12,12 @@ const CAPTURED = parseCZoneConfig({
   ...CZONE_SEED, circuits: CZONE_SEED.circuits.filter(c => ["0x10", "0x11"].includes(c.circuitId)),
 });
 
-function lab(mode: CZoneMode = "standard", scenario = "normal", czoneConfig = CAPTURED) {
+function lab(mode: CZoneMode = "standard", czoneConfig = CAPTURED) {
   const logs: string[] = [];
   const saved: BusConfig[] = [];
-  const config = { ...defaultConfig(), scenario };
+  const config = defaultConfig();
   const czone = new CZoneSwitching({ mode, config: czoneConfig, log: m => logs.push(m) });
-  const bus = new DeviceBus(config, c => { saved.push(c); return true; }, 0, czone);
+  const bus = new DeviceBus(config, c => { saved.push(c); return true; }, 0, { czone, steady: true });
   let now = 0;
   const send = (data: number[], { src = 14, after = 10 } = {}) =>
     bus.receive({ pgn: 65280, src, dst: 255, data, line: "" }, now += after);
@@ -44,7 +44,7 @@ describe("CZone switching on the switch bank", () => {
   it("rejects circuits on channels the switch bank doesn't have", () => {
     const config = parseCZoneConfig(CZONE_SEED);
     config.circuits[0]!.channel = 17;
-    expect(() => new DeviceBus(defaultConfig(), () => true, 0, new CZoneSwitching({ mode: "standard", config })))
+    expect(() => new DeviceBus(defaultConfig(), () => true, 0, { czone: new CZoneSwitching({ mode: "standard", config }) }))
       .toThrow(/channel 17; the switch bank has 16/);
   });
 
@@ -134,13 +134,15 @@ describe("CZone switching on the switch bank", () => {
     expect(status(bus.configure(next, 100), 0x1c)).toBe("27 99 1C 1F B2 44 00 00");
   });
 
-  it("sends status for every module once per period and stays silent on a silent bus", () => {
+  it("sends status for every module once per period and stays silent with everything powered off", () => {
     const { bus } = lab("standard");
     const at = (now: number) => bus.tick(now).map(l => parseYdwgLine(l)!).filter(f => f.pgn === 65284).map(f => hex(f.data));
     expect(at(0)).toEqual(["27 99 1A 1F 4C 2A 00 00", "27 99 1C 1F B2 04 00 00"]);
     expect(at(500)).toEqual([]);
     expect(at(1000)).toHaveLength(2);
-    expect(lab("standard", "bus-silent").bus.tick(0)).toEqual([]);
+    const off = lab("standard");
+    off.bus.configure({ devices: off.config.devices.map(d => ({ ...d, online: false })) }, 0);
+    expect(off.bus.tick(0)).toEqual([]);
   });
 
   describe("130060 circuit labels", () => {
@@ -157,7 +159,7 @@ describe("CZone switching on the switch bank", () => {
     ] as const;
 
     it("names each built-in circuit's 127501 indicator once per label period", () => {
-      const { bus } = lab("standard", "normal", parseCZoneConfig(CZONE_SEED));
+      const { bus } = lab("standard", parseCZoneConfig(CZONE_SEED));
       expect(labels(bus.tick(0))).toEqual(SEED_LABELS.map(([channel, label]) => ({
         hardwareChannelId: channel, pgn: 127501, dataSourceInstanceFieldNumber: 1, dataSourceInstanceValue: 0,
         parameterFieldNumber: channel + 1, label,
@@ -176,7 +178,7 @@ describe("CZone switching on the switch bank", () => {
 
     it("keeps every built-in circuit off the captured bits of the other circuits", () => {
       const seed = parseCZoneConfig(CZONE_SEED);
-      const { bus } = lab("standard", "normal", seed);
+      const { bus } = lab("standard", seed);
       const all = Object.fromEntries(seed.circuits.map(c => [c.channel, 1]));
       const on = bus.command(0, all).map(l => parseYdwgLine(l)!).filter(f => f.pgn === 65284);
       const bits = (module: number) => {

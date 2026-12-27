@@ -39,6 +39,8 @@ async function until(label, check) {
   }
   throw new Error(`Timed out: ${label}`, { cause: last });
 }
+// Readings fluctuate around their saved values, as on a live bus.
+const near = (value, target, within) => typeof value === "number" && Math.abs(value - target) <= within;
 async function json(url, options) {
   const response = await fetch(url, { signal: AbortSignal.timeout(3000), ...options });
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
@@ -82,39 +84,36 @@ try {
   let sk = start("signalk");
   const batteries = () => json(`${sk}/signalk/v1/api/vessels/self/electrical/batteries`);
   await until("Signal K connected over RAW TCP", async () => (await state()).clients > 0);
-  await until("initial voltage", async () => (await batteries())[0]?.voltage.value === 12.74);
+  await until("initial voltage", async () => near((await batteries())[0]?.voltage.value, 12.74, 0.041));
   const engine = () => json(`${sk}/signalk/v1/api/vessels/self/propulsion/port`);
   await until("YDEG-04 for the Hyundai SeasAll S270: RPM, fuel rate, oil temperature, voltage and load", async () => {
     const port = await engine();
-    return Math.round(port.revolutions?.value * 60) === 2450 &&
-      Math.abs(port.fuel?.rate?.value * 3600000 - 22.5) < 0.001 &&
-      port.oilTemperature?.value === 365.2 && port.alternatorVoltage?.value === 14.2 &&
-      port.engineLoad?.value === 0.58;
+    return near(port.revolutions?.value * 60, 2450, 56) && near(port.fuel?.rate?.value * 3600000, 22.5, 1.21) &&
+      near(port.oilTemperature?.value, 365.2, 0.61) && near(port.alternatorVoltage?.value, 14.2, 0.041) &&
+      near(port.engineLoad?.value, 0.58, 0.031);
   });
-  await updateConfig(config => { config.scenario = "anchored-overnight"; });
-  await until("anchored engine reports zero RPM, fuel rate and load", async () => {
+  const stopEngine = rpm => updateConfig(config => { config.devices.find(d => d.src === 66).values.rpm = rpm; });
+  await stopEngine(0);
+  await until("stopped engine reports zero RPM, fuel rate and load", async () => {
     const port = await engine();
     return port.revolutions?.value === 0 && port.fuel?.rate?.value === 0 && port.engineLoad?.value === 0;
   });
-  await updateConfig(config => { config.scenario = "normal"; });
+  await stopEngine(2450);
   await until("DST810 depth, water temperature and speed alongside independent GPS speed", async () => {
     const { environment, navigation } = await json(`${sk}/signalk/v1/api/vessels/self`);
-    return environment?.depth?.belowTransducer?.value === 4.8 &&
-      environment?.water?.temperature?.value === 297.65 &&
-      navigation?.speedThroughWater?.value === 3.5 && navigation?.speedOverGround?.value === 3.81;
+    return near(environment?.depth?.belowTransducer?.value, 4.8, 0.161) &&
+      near(environment?.water?.temperature?.value, 297.65, 0.21) &&
+      near(navigation?.speedThroughWater?.value, 3.5, 0.16) && near(navigation?.speedOverGround?.value, 3.81, 0.16);
   });
   const depth = async () => (await json(`${sk}/signalk/v1/api/vessels/self/environment/depth/belowTransducer`)).value;
-  await updateConfig(config => { config.scenario = "fluctuating"; });
   const samples = new Set();
   await until("varying depth in Signal K", async () => {
     const value = await depth();
-    if (value >= 4.64 && value <= 4.96) samples.add(value);
+    if (near(value, 4.8, 0.161)) samples.add(value);
     return samples.size >= 3;
   });
-  await updateConfig(config => { config.scenario = "normal"; });
-  await until("manual depth restored", async () => await depth() === 4.8);
   await setHouse(true);
-  await until("voltage edit in Signal K", async () => (await batteries())[0]?.voltage.value === 11.8);
+  await until("voltage edit in Signal K", async () => near((await batteries())[0]?.voltage.value, 11.8, 0.041));
   await setHouse(false);
   await delay(1500);
   const before = await batteries();
@@ -128,10 +127,10 @@ try {
   await until("simulator retained settings and Signal K reconnected", async () => {
     const data = await state();
     const voltage = (await batteries())[0]?.voltage;
-    return data.clients > 0 && voltage?.value === 11.8 && voltage.timestamp !== before[0].voltage.timestamp;
+    return data.clients > 0 && near(voltage?.value, 11.8, 0.041) && voltage.timestamp !== before[0].voltage.timestamp;
   });
   sk = start("signalk");
-  await until("Signal K retained its connection after recreation", async () => (await batteries())[0]?.voltage.value === 11.8);
+  await until("Signal K retained its connection after recreation", async () => near((await batteries())[0]?.voltage.value, 11.8, 0.041));
 } catch (error) {
   for (const project of ["signalk", "simulator"]) console.error(compose(project, "logs", "--tail=25"));
   throw error;

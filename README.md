@@ -81,9 +81,9 @@ on readings or controls. Bonjour metadata is not authentication.
    rate. **Identity and labels** lists the PGNs a client must request: address
    claim (60928), product information (126996), configuration information
    (126998) and, for switch banks, channel labels (130060).
-   Power switches work with the rows closed. **Gentle fluctuations** shows
-   live readings on powered instruments. Other scenarios can change transmitted
-   values while the rows show saved settings. Use the pulse button to see
+   Power switches work with the rows closed. Like a live bus, measurements
+   fluctuate gently around the saved readings, and the rows show what is being
+   sent; switches and settings stay exactly as set. Use the pulse button to see
    recent network traffic, including what each PGN carries.
 4. **Edit** sets labels. Every device has an optional **Installer label**,
    sent as 126998 Installation Description #1 when requested and whenever it
@@ -91,11 +91,12 @@ on readings or controls. Bonjour metadata is not authentication.
    Label for that indicator of the bank's 127501 every 5 s, on request and when
    changed. Labels are 1–70 (installer) or 1–32 (channel) printable ASCII
    characters and are saved, exported and imported with the boat.
-5. Toggle instruments on or off in the list or choose a scenario. Switch
-   channels are numbered; the simulator does not assume what is wired to
-   them unless you label them. Channel scenarios affect switch instance 0. Each boat
-   saves its own settings and scenario, not the momentary fluctuations. Activating
-   a boat restarts its scenario clock.
+5. Toggle instruments on or off in the list. To stage a situation, change the
+   instruments as it would: lower a battery's voltage, stop the engine, switch
+   channels, or power everything off for a silent bus. Switch channels are
+   numbered; the simulator does not assume what is wired to them unless you
+   label them. Each boat saves its own settings, not the momentary
+   fluctuations. Boats saved with a scenario load without it.
 6. **My boats** → **Export** downloads just the active boat as versioned JSON.
    Review model names and serial numbers before sharing. **Import** saves a new
    boat; enter a different name if the original already exists.
@@ -197,8 +198,7 @@ The status modules and other status bits come from captured traffic in
 [signalk-czone](https://github.com/mattsmitchell/signalk-czone) (commit
 `e4facaa`, MIT), as do the bits for Nav Lights and Cockpit, which use the
 captured Bimini and Deck slots. The other bits, the circuit IDs and the
-channels are invented. The channels match Conn's mock boat, so the scenarios
-switch the anchor light (2) and bilge pump (7). The manager shows each name
+channels are invented, with the anchor light on 2 and the bilge pump on 7. The manager shows each name
 under its channel on the CZone switch bank. To use your own
 circuits, set `SIM_CZONE_CONFIG` to a JSON file in the data directory, for
 example `/data/czone.json`. Use the same fields as `CZONE_SEED` in

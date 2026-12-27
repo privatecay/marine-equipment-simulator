@@ -81,7 +81,7 @@ export function changeBoat(fleet: Fleet, command: BoatAction): Fleet {
   }
   if (action === "rename") return updateActive(fleet, { name });
 
-  let next: BusConfig = { scenario: "normal", devices: [] };
+  let next: BusConfig = { devices: [] };
   if (action === "clone") next = structuredClone(active(fleet).config);
   if (action === "import") {
     if (!config) throw new Error("Missing boat configuration.");

@@ -16,20 +16,10 @@ export interface Device {
   /** Switch channel names by reading key (ch1…), sent as 130060 labels. */
   channelLabels?: Record<string, string>;
 }
+/** A boat. Its measurements fluctuate gently around the saved readings, as a live bus does. */
 export interface BusConfig {
-  scenario: string;
   devices: Device[];
 }
-
-export const scenarios = {
-  normal: "Manual readings",
-  fluctuating: "Gentle fluctuations",
-  "anchored-overnight": "Anchored · channels 1–2 on",
-  "bedtime-exception": "Anchored · channels 1–4 on",
-  "bilge-cycle": "Channel 7 cycling",
-  "battery-sag": "Battery discharging",
-  "bus-silent": "Silent bus",
-};
 
 export const PGN_NAMES: Record<number, string> = {
   60928: "ISO Address Claim",
@@ -178,7 +168,7 @@ export function defaultConfig(): BusConfig {
       serialCode: `TANK-${fluid + 1}`, uniqueNumber: 401992 + fluid,
       values: { fluid, level: fluid === 1 ? 62 : 28, capacity: fluid === 1 ? 260 : 120 } });
   }
-  return { scenario: "normal", devices };
+  return { devices };
 }
 
 // The S270 engine isn't on NMEA 2000; its YDEG-04 gateway is. Saved boats and exports still name the engine.
@@ -199,6 +189,8 @@ function missingReadings(d: Device) {
  */
 export function upgradeConfig(config: BusConfig): BusConfig {
   if (!Array.isArray(config?.devices)) return config;
+  // Boats saved with a scenario lose it: every boat now fluctuates around its saved readings.
+  const scenario = Object.hasOwn(config, "scenario");
   const upgrade = (device: Device) => {
     const retired = Object.hasOwn(RETIRED, device?.role) ? RETIRED[device.role]! : undefined;
     const d = retired ? {
@@ -211,7 +203,7 @@ export function upgradeConfig(config: BusConfig): BusConfig {
     return { ...d, values: { ...d.values, ...Object.fromEntries(missing.map(key => [key, defaults[key]!])) } };
   };
   const devices = config.devices.map(upgrade);
-  return devices.every((d, i) => d === config.devices[i]) ? config : { ...config, devices };
+  return !scenario && devices.every((d, i) => d === config.devices[i]) ? config : { devices };
 }
 
 /** Split only the original factory pair, keeping the depth identity and all manual readings. */
@@ -241,9 +233,8 @@ function integer(value: number, min: number, max: number) {
 }
 
 export function validateConfig(config: BusConfig): void {
-  if (!config || Object.keys(config).length !== 2 || typeof config.scenario !== "string" || !Object.hasOwn(scenarios, config.scenario)
-    || !Array.isArray(config.devices) || config.devices.length > 252) {
-    throw new Error("Invalid scenario or device list");
+  if (!config || Object.keys(config).length !== 1 || !Array.isArray(config.devices) || config.devices.length > 252) {
+    throw new Error("Invalid device list");
   }
   const used = new Set<string>();
   for (const d of config.devices) {

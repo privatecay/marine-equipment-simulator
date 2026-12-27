@@ -4,8 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection } from "node:net";
 import { once } from "node:events";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import { startSimulator } from "../apps/simulator/dist/server.js";
+
+// Live readings fluctuate around the saved values. Each expectation is [saved value, largest swing].
+const near = (cells: Locator, expected: [number, number][]) => expect.poll(async () => {
+  const shown = (await cells.allInnerTexts()).map(Number);
+  return shown.length === expected.length && expected.every(([value, swing], i) => Math.abs(shown[i]! - value) <= swing);
+}).toBe(true);
 
 test("only the opted-in NAS relay gets a stable lab identity from health", async () => {
   const directory = await mkdtemp(join(tmpdir(), "lab-relay-"));
@@ -70,7 +76,7 @@ test("instrument rows expand independently and devices are added from the librar
     await expect(page.locator("#devices .readings:visible")).toHaveCount(0);
     await sensor.press("Enter");
     await expect(depth).toBeVisible();
-    await expect(depth).toHaveText("4.8");
+    await near(depth, [[4.8, 0.161]]);
     await expect(page.getByRole("region", { name: "Instrument dashboard" })).toHaveCount(0);
     const switches = page.getByRole("button", { name: "CZone Control 1, source 43", exact: true });
     await switches.click();
@@ -82,9 +88,8 @@ test("instrument rows expand independently and devices are added from the librar
     await page.getByRole("button", { name: "Edit CZone Control 1, source 43" }).click();
     await expect(page.getByRole("combobox", { name: "Channel 4", exact: true })).toHaveValue("0");
     await page.locator("#cancel").click();
-    await expect(page.locator('#scenario option[value="bedtime-exception"]')).toHaveText("Anchored · channels 1–4 on");
-    await page.locator("#scenario").selectOption("anchored-overnight");
-    await expect(page.locator("#overlay")).toContainText("transmitted values may differ");
+    await expect(page.locator("#scenario")).toHaveCount(0);
+    await expect(page.locator("#overlay")).toContainText("Live readings fluctuate gently around the saved readings");
     await expect(sensor).toHaveAttribute("aria-expanded", "true");
     await switches.click();
     await expect(page.locator(".channels")).toBeHidden();
@@ -92,8 +97,6 @@ test("instrument rows expand independently and devices are added from the librar
     await page.getByRole("button", { name: "Edit YDEG-04, source 66" }).click();
     await expect(page.getByLabel("Engine speed (rpm)")).toHaveValue("2450");
     await page.locator("#cancel").click();
-    await page.locator("#scenario").selectOption("bus-silent");
-    await expect(page.locator("#overlay")).toContainText("The bus is silent");
     await nav("My boats");
     await page.getByText("New boat", { exact: false }).first().click();
     await page.getByLabel("Boat name").fill("Pelican");
@@ -136,7 +139,7 @@ test("instrument rows expand independently and devices are added from the librar
     await expect(sensor).toHaveAttribute("aria-expanded", "false");
     await sensor.click();
     await expect(depth).toBeVisible();
-    await expect(depth).toHaveText("4.8");
+    await near(depth, [[4.8, 0.161]]);
     await noOverflow();
     await nav("My boats");
     await page.getByRole("button", { name: "Clone" }).click();
@@ -162,7 +165,7 @@ test("instrument rows expand independently and devices are added from the librar
     await expect(page.getByRole("switch")).toBeChecked();
     await page.reload();
     await sensor.click();
-    await expect(depth).toHaveText("4.8");
+    await near(depth, [[4.8, 0.161]]);
     await expect(page.locator("#boat-name")).toHaveText("Restored");
   } finally {
     await server.close();
@@ -246,7 +249,7 @@ test("adds a YDEG-04 engine gateway alongside an existing generic ECU with a sep
     const card = page.getByRole("listitem").filter({ hasText: "YDEG-04" });
     await card.locator(".device-toggle").click();
     await expect(card.locator(".pgn-groups")).toBeVisible();
-    await expect(card.locator(".readings dd")).toHaveText(["2450", "92", "14.2", "19.8", "51"]);
+    await near(card.locator(".readings dd"), [[2450, 55], [92, 0.61], [14.2, 0.041], [19.8, 1.21], [51, 3.01]]);
     const dynamic = card.getByRole("region", { name: "PGN 127489 Engine Parameters, Dynamic" });
     await expect(dynamic).toContainText("Instance 1 · Every 1000 ms");
     await expect(dynamic.locator("dt")).toHaveText(["Oil temperature (°C)", "Battery voltage (V)", "Fuel rate (L/h)", "Engine load (%)"]);
@@ -398,7 +401,7 @@ test("Victron chargers allocate whole channel ranges alongside the two shunts", 
     await solar.locator(".device-toggle").click();
     const pv = solar.getByRole("region", { name: "PGN 127508 Battery Status" }).nth(1);
     await expect(pv).toContainText("Instance 3");
-    await expect(pv).toContainText("38.25");
+    await near(pv.locator("dd").first(), [[38.25, 0.041]]);
     await expect(solar.getByRole("region", { name: "PGN 127506 DC Detailed Status" }).nth(1)).toContainText("DC type: Solar cell");
     await solar.getByRole("button", { name: /Duplicate/ }).click();
     await expect(page.getByLabel("First instance")).toHaveValue("9");
@@ -428,7 +431,6 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     await expect(page.locator("#total")).toHaveText("10");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.getByRole("button", { name: "Airmar DST810, source 65", exact: true }).click();
-    await page.locator("#scenario").selectOption({ label: "Gentle fluctuations" });
     const depth = page.locator('dd[data-src="65"][data-field="depth"]');
     await expect(depth).toBeVisible();
     await expect(depth).toHaveText(/^\d/);
@@ -437,15 +439,15 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     await page.getByRole("button", { name: "Edit Airmar DST810, source 65" }).click();
     await expect(page.getByLabel("Water depth (m)")).toHaveValue("4.8");
     await page.locator("#cancel").click();
-    await page.locator("#scenario").selectOption("normal");
-    await expect(page.locator("#overlay")).toBeEmpty();
     expect((await state()).config).toEqual(initial.config);
     await page.getByRole("button", { name: "SmartShunt 500A, source 21", exact: true }).click();
     await page.getByRole("button", { name: "Edit SmartShunt 500A, source 21" }).click();
     await page.getByLabel("Voltage (V)").fill("11.8");
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByRole("dialog")).not.toBeVisible();
-    await expect.poll(() => traffic).toContain("R 19F21415 00 9C 04");
+    const volts = () => [...traffic.matchAll(/R 19F21415 00 ([0-9A-F]{2}) ([0-9A-F]{2})/g)]
+      .map(([, low, high]) => parseInt(high! + low!, 16) / 100);
+    await expect.poll(() => volts().some(v => Math.abs(v - 11.8) <= 0.041)).toBe(true);
     expect(await page.evaluate(async body => (await fetch("/api/state", {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     })).status, initial)).toBe(409);
@@ -467,13 +469,10 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     await page.locator("#save").click();
     await expect(page.locator("#total")).toHaveText("11");
     await expect(page.getByRole("switch", { name: "Power Airmar DST810, source 71" })).toBeChecked();
-    await page.locator("#scenario").selectOption("bus-silent");
-    await expect(page.locator("#overlay")).toContainText("Scenario active");
     await page.goto("about:blank");
     await server.close();
     server = await startSimulator(settings);
     await page.goto(url());
-    await expect(page.locator("#scenario")).toHaveValue("bus-silent");
     expect((await state()).config.devices).toContainEqual(expect.objectContaining({
       src: 21, online: false, values: expect.objectContaining({ voltage: 11.8 }),
     }));

@@ -1,7 +1,6 @@
 const byId = (id) => document.getElementById(id);
 const rack = byId("devices");
 const expanded = new Set();
-const scenario = byId("scenario");
 const editor = byId("editor");
 const form = byId("form");
 const fields = byId("fields");
@@ -231,7 +230,7 @@ function deviceRow(device, index) {
   power.setAttribute("aria-checked", String(online));
   head.append(heading, power);
 
-  const live = online && role !== "switch" && state.config.scenario === "fluctuating";
+  const live = online && role !== "switch";
   const groups = element("div", undefined, "pgn-groups");
   const shown = new Set();
   const uses = pgnUses(device);
@@ -299,7 +298,6 @@ function deviceRow(device, index) {
 }
 
 function renderLiveReadings() {
-  if (state.config.scenario !== "fluctuating") return;
   for (const cell of rack.querySelectorAll("dd[data-field]")) {
     const { src, field } = cell.dataset;
     const value = String(state.liveReadings[src]?.[field] ?? "—");
@@ -358,8 +356,6 @@ function render(next) {
   }
   renderTraffic(next.recent);
 
-  // Keep an open picker bound to the revision the user saw.
-  if (!saving && CSS.supports("selector(select:open)") && scenario.matches(":open")) return;
   const firstLoad = !state;
   const catalogChanged = next.catalog.revision !== state?.catalog.revision;
   const changed = next.revision !== state?.revision || catalogChanged;
@@ -381,21 +377,9 @@ function render(next) {
   byId("revision").textContent = `Revision ${state.revision}`;
   byId("empty").hidden = devices.length > 0;
   byId("empty").textContent = "No instruments yet. Choose Add from Library to get started.";
-  if (!scenario.options.length) options(scenario, Object.entries(state.scenarios));
-  if (scenario.value !== state.config.scenario) scenario.value = state.config.scenario;
-  scenario.disabled = false;
-  const overlay = byId("overlay");
-  if (scenario.value === "bus-silent") {
-    overlay.textContent = "Scenario active. The bus is silent. Instrument settings below are saved baselines.";
-  } else if (!devices.some(d => d.online)) {
-    overlay.textContent = devices.length ? "Power on an instrument to see live readings." : "";
-  } else if (scenario.value === "normal") {
-    overlay.textContent = "";
-  } else if (scenario.value === "fluctuating") {
-    overlay.textContent = "Live readings fluctuate around the saved settings.";
-  } else {
-    overlay.textContent = "Scenario active. Instruments show saved settings; transmitted values may differ.";
-  }
+  byId("overlay").textContent = !devices.length ? ""
+    : devices.some(d => d.online) ? "Live readings fluctuate gently around the saved readings. Switches stay as set."
+    : "Power on an instrument to see live readings.";
 
   const focus = document.activeElement;
   rack.replaceChildren(...devices.map(deviceRow));
@@ -426,7 +410,6 @@ async function poll() {
 
 function busy(value) {
   saving = value;
-  scenario.disabled = value;
   byId("controls").disabled = byId("cancel").disabled = byId("save").disabled = value;
   byId("boat-controls").disabled = byId("boat-cancel").disabled = byId("boat-save").disabled = value;
   document.querySelector("main").inert = value;
@@ -468,7 +451,6 @@ async function save(config, success, boat) {
     if (added || (boat && boat.action !== "rename" && boat.action !== "delete")) location.hash = "simulator";
     feedback(success);
   } catch (error) {
-    scenario.value = state.config.scenario;
     message(editor.open ? "problem" : boatEditor.open ? "boat-error" : "notice", request.signal.aborted
       ? "No save confirmation. Check the connection and review the latest settings."
       : error.message);
@@ -622,7 +604,7 @@ function showFields(template) {
         "on PGN 61184, as Venus OS uses for STAR controllers. Safiery doesn't publish its messages: channel numbering from 0, " +
         "the status period and the label layout are assumptions. No 127501 switch bank is sent.", "hint"));
   }
-  fields.append(element("h3", state.config.scenario === "fluctuating" ? "Baseline readings" : "Manual readings"));
+  fields.append(element("h3", "Baseline readings"));
   const named = hasChannelLabels(device.role);
   if (named) {
     const czone = state.czone && device.instance === state.czone.bankInstance;
@@ -646,9 +628,6 @@ function showFields(template) {
       const list = choices(device.role, key);
       field(readings, list === fluids ? "Fluid" : spec.label, `reading.${key}`, device.values[key], list ?? spec);
     }
-  }
-  if (state.config.scenario !== "normal") {
-    fields.append(element("p", "The active scenario may override these readings on the bus.", "hint active"));
   }
 
   const labels = element("div", undefined, "inputs");
@@ -784,9 +763,6 @@ rack.addEventListener("click", (event) => {
   } else {
     openEditor(action, device);
   }
-});
-scenario.addEventListener("change", () => {
-  save({ ...state.config, scenario: scenario.value }, "Scenario updated");
 });
 byId("open-about").addEventListener("click", async () => {
   byId("about").showModal();
@@ -1008,7 +984,7 @@ function renderBoats() {
     const title = element("div");
     const count = state.config.devices.length;
     title.append(element("h3", name), element("p", active
-      ? `Active · ${count} instrument${count === 1 ? "" : "s"} · ${state.scenarios[state.config.scenario]}`
+      ? `Active · ${count} instrument${count === 1 ? "" : "s"}`
       : "Saved", "hint"));
     const actions = element("div", undefined, "actions");
     if (active) actions.append(Object.assign(element("a", "View boat", "button primary"), { href: "#simulator" }));

@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import {
-  CZoneSwitching, DeviceBus, LABEL_LIMITS, PGN_NAMES, profiles, scenarios, startGateway, upgradeConfig, validateConfig,
+  CZoneSwitching, DeviceBus, LABEL_LIMITS, PGN_NAMES, profiles, startGateway, upgradeConfig, validateConfig,
   type BusConfig, type CZoneOptions,
 } from "../../../packages/nmea-sim/dist/index.js";
 import { active, changeBoat, loadFleet, updateActive, type BoatAction, type Fleet } from "./boats.js";
@@ -84,7 +84,7 @@ export async function startSimulator({
   if (!existing && !save(state)) throw new Error("Simulator data directory is not writable");
   const onCommand = (config: BusConfig) => save(updateActive(state, { config }));
   const czone = czoneOptions && new CZoneSwitching(czoneOptions);
-  let bus = new DeviceBus(active(state).config, onCommand, Date.now(), czone);
+  let bus = new DeviceBus(active(state).config, onCommand, Date.now(), { czone });
   // Keep TCP connections open while switching to a fresh simulation clock and samples.
   const gateway = await startGateway(tcpPort, {
     discover: (pgn, dst) => bus.discover(pgn, dst),
@@ -176,7 +176,7 @@ export async function startSimulator({
       if ("config" in change) {
         gateway.send(bus.configure(change.config));
       } else if (change.boat.action !== "rename") {
-        bus = new DeviceBus(active(state).config, onCommand, Date.now(), czone);
+        bus = new DeviceBus(active(state).config, onCommand, Date.now(), { czone });
         gateway.recent.length = 0;
         gateway.send(bus.discover(60928, 255));
       }
@@ -184,7 +184,7 @@ export async function startSimulator({
     json(200, {
       revision: state.revision, activeBoat: state.activeBoat,
       boats: state.boats.map(({ id, name }) => ({ id, name })), config: active(state).config,
-      profiles, scenarios, artwork: catalog.current.artwork, catalog: catalog.status,
+      profiles, artwork: catalog.current.artwork, catalog: catalog.status,
       liveReadings: bus.liveReadings, clients: gateway.clients, recent: gateway.recent,
       pgnNames: PGN_NAMES, labelLimits: LABEL_LIMITS, labelPeriodMs: bus.labelPeriodMs,
       czone: czone ? {

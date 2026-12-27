@@ -118,8 +118,6 @@ input:user-invalid { outline: 1px solid var(--red); }
 #traffic { gap: .55rem; font-size: .84rem; padding: .4rem; }
 #traffic .icon { color: var(--aqua); }
 .client-count { color: var(--muted); font-weight: 500; }
-.scenario { display: flex; align-items: center; color: var(--muted); font-size: .85rem; font-weight: 500; gap: .75rem; }
-#scenario { font-size: .93rem; width: 15rem; background-color: var(--panel); }
 
 /* Rack */
 .section-head, .device-foot, footer { justify-content: space-between; }
@@ -345,8 +343,6 @@ form { display: flex; flex-direction: column; max-height: 93dvh; }
   .boat-title { max-width: calc(100% - 8rem); }
   .boat-title h2 { font-size: 1.22rem; }
   .boat-title .icon { width: 1.25rem; }
-  .scenario { width: 100%; }
-  #scenario { flex: 1; min-height: 40px; }
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
   .filters > input, .available-filter { grid-column: 1 / -1; }
   .available-filter { min-height: 2.5rem; }

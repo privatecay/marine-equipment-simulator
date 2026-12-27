@@ -54,20 +54,21 @@ test("migrates one saved configuration and persists the active boat, names and i
   const file = join(directory, "devices.json");
   await writeFile(file, JSON.stringify(legacy));
   const original = await start();
-  expect(original).toMatchObject(legacy);
+  expect(original).toMatchObject({ revision: 38, config: { devices: [] } });
+  expect(original.config).not.toHaveProperty("scenario");
   expect(original.activeBoat).toEqual(expect.any(String));
   expect(original.boats).toEqual([{ id: original.activeBoat, name: "My Boat" }]);
   expect(JSON.parse(await readFile(file, "utf8"))).toEqual(legacy);
 
   const empty = await change(original, { action: "create", name: "  Tender  " });
-  expect(empty.config).toEqual({ scenario: "normal", devices: [] });
+  expect(empty.config).toEqual({ devices: [] });
   expect(empty.activeBoat).not.toBe(original.activeBoat);
   expect(empty.boats).toEqual([...original.boats, { id: empty.activeBoat, name: "Tender" }]);
   const renamed = await change(empty, { action: "rename", name: "  TENDER " });
   expect(renamed.activeBoat).toBe(empty.activeBoat);
   expect(renamed.boats[1]).toEqual({ id: empty.activeBoat, name: "TENDER" });
 
-  const config = { scenario: "battery-sag", devices: [original.profiles.battery.template] };
+  const config = { devices: [original.profiles.battery.template] };
   const imported = await change(renamed, { action: "import", name: "Survey", config });
   expect(imported.config).toEqual(config);
   expect(imported.boats).toEqual([...renamed.boats, { id: imported.activeBoat, name: "Survey" }]);
@@ -75,7 +76,7 @@ test("migrates one saved configuration and persists the active boat, names and i
   expect(restored).toMatchObject({ revision: imported.revision, activeBoat: imported.activeBoat, config });
   expect(restored.boats).toEqual(imported.boats);
   const first = await change(restored, { action: "activate", id: original.activeBoat });
-  expect(first.config).toEqual(legacy.config);
+  expect(first.config).toEqual({ devices: [] });
   const deleted = await change(first, { action: "delete" });
   expect(deleted.boats).toEqual(imported.boats.slice(1));
   expect(deleted.activeBoat).toBe(empty.activeBoat);
@@ -88,7 +89,7 @@ test("saved and imported S270 engines load as the YDEG-04 gateway that sends the
   await server!.close();
   server = undefined;
   const engine = { ...gateway, role: "s270", modelId: "Hyundai SeasAll S270", label: "Port engine" };
-  const config = { scenario: "normal", devices: [engine] };
+  const config = { devices: [engine] };
   await writeFile(join(directory, "devices.json"), JSON.stringify({
     revision: 4, activeBoat: "a", boats: [{ id: "a", name: "Old", config }],
   }));
@@ -106,7 +107,7 @@ test("rejects invalid actions and serializes competing boat and configuration wr
     null, [], { action: "unknown" }, { action: "delete" }, { action: "activate", id: "missing" },
     { action: "create", name: "  " }, { action: "rename", name: 9 }, { action: "rename", name: "x".repeat(61) },
     { action: "clone", name: "  mY BOAT " }, { action: "create", name: "Test", config },
-    { action: "import", name: "Test" }, { action: "import", name: "Test", config: { ...config, scenario: "missing" } },
+    { action: "import", name: "Test" }, { action: "import", name: "Test", config: { ...config, extra: true } },
     { action: "import", name: "Test", config: { ...config, devices: [config.devices[0], config.devices[0]] } },
   ]) {
     expect((await put({ revision, boat })).status).toBe(400);
@@ -128,11 +129,11 @@ test("rejects invalid actions and serializes competing boat and configuration wr
   expect((await state()).boats).toEqual(created.boats);
 });
 
-test("same-scenario clones start fresh and RAW switch commands follow the active boat across one TCP connection", async () => {
+test("clones start fresh and RAW switch commands follow the active boat across one TCP connection", async () => {
   const initial = await start();
   const battery = { ...initial.profiles.battery.template, periodMs: 60000 };
   const bank = initial.profiles.switch.template;
-  initial.config = { scenario: "fluctuating", devices: [battery, bank] };
+  initial.config = { devices: [battery, bank] };
   const response = await put(initial);
   expect(response.status).toBe(200);
   const original = await response.json();

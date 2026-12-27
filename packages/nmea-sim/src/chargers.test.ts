@@ -21,8 +21,8 @@ describe("Victron GX charger monitoring", () => {
     ["smart-ip43-12-30-3-120-240v", []],
   ] as const)("encodes %s as separate, synchronized data instances", (slug, types) => {
     const { device, payloads } = charger(slug);
-    const config = { devices: [device], scenario: "normal" };
-    const bus = new DeviceBus(config, () => true, 0);
+    const config = { devices: [device] };
+    const bus = new DeviceBus(config, () => true, 0, { steady: true });
     const parser = new FromPgn({ returnNulls: false, useCamel: false, resolveEnums: true, format: -1 });
     const lines = bus.tick(0);
     const frames = lines.map(line => parseYdwgLine(line)!);
@@ -48,8 +48,6 @@ describe("Victron GX charger monitoring", () => {
     expect(bus.tick(1499)).toEqual([]);
     expect(bus.tick(1500).map(line => parser.parseString(line)).filter(Boolean).map(m => m!.fields.SID))
       .toEqual(messages.map(() => 1));
-    bus.configure({ ...config, scenario: "bus-silent" }, 3000);
-    expect(bus.tick(3000)).toEqual([]);
     bus.configure({ ...config, devices: [{ ...device, online: false }] }, 4500);
     expect(bus.tick(4500)).toEqual([]);
   });
@@ -57,7 +55,7 @@ describe("Victron GX charger monitoring", () => {
   it("reserves each DC channel, including offline channels and the upper instance boundary", () => {
     const { device } = charger("smartsolar-mppt-100-30");
     const shunt = { ...profiles.battery!.template, instance: 1 };
-    const config = { devices: [{ ...device, online: false }, shunt], scenario: "normal" };
+    const config = { devices: [{ ...device, online: false }, shunt] };
     expect(() => validateConfig(config)).toThrow("Duplicate battery instance 1");
     shunt.instance = 2;
     validateConfig(config);
@@ -71,7 +69,7 @@ describe("Victron GX charger monitoring", () => {
 
   it("enforces the shared IP43 limit on saved data and fluctuating samples", () => {
     const { device } = charger("smart-ip43-12-30-3-120-240v");
-    const config = { devices: [device], scenario: "fluctuating" };
+    const config = { devices: [device] };
     const bus = new DeviceBus(config, () => true, 0);
     for (let ms = 0; ms < 60_000; ms += 1500) {
       const frames = bus.tick(ms).map(line => parseYdwgLine(line)!);
