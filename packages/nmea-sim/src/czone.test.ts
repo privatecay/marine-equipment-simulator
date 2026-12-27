@@ -4,14 +4,19 @@ import {
   CZONE_SEED, CZoneSwitching, defaultConfig, DeviceBus, parseCZoneConfig, parseYdwgLine, type BusConfig, type CZoneMode,
 } from "./index.js";
 
-const BIMINI = 0x10; // channel 13
-const DECK = 0x11; // channel 14
+const BIMINI = 0x10; // Nav Lights, channel 13, in Bimini's captured slot
+const DECK = 0x11; // Cockpit, channel 14, in Deck's captured slot
 
-function lab(mode: CZoneMode = "standard", scenario = "normal") {
+// Only the circuits in captured slots, so the status bytes match the captures exactly.
+const CAPTURED = parseCZoneConfig({
+  ...CZONE_SEED, circuits: CZONE_SEED.circuits.filter(c => ["0x10", "0x11"].includes(c.circuitId)),
+});
+
+function lab(mode: CZoneMode = "standard", scenario = "normal", czoneConfig = CAPTURED) {
   const logs: string[] = [];
   const saved: BusConfig[] = [];
   const config = { ...defaultConfig(), scenario };
-  const czone = new CZoneSwitching({ mode, log: m => logs.push(m) });
+  const czone = new CZoneSwitching({ mode, config: czoneConfig, log: m => logs.push(m) });
   const bus = new DeviceBus(config, c => { saved.push(c); return true; }, 0, czone);
   let now = 0;
   const send = (data: number[], { src = 14, after = 10 } = {}) =>
@@ -38,9 +43,9 @@ describe("CZone switching on the switch bank", () => {
 
   it("rejects circuits on channels the switch bank doesn't have", () => {
     const config = parseCZoneConfig(CZONE_SEED);
-    config.circuits[0]!.channel = 15;
+    config.circuits[0]!.channel = 17;
     expect(() => new DeviceBus(defaultConfig(), () => true, 0, new CZoneSwitching({ mode: "standard", config })))
-      .toThrow(/channel 15; the switch bank has 14/);
+      .toThrow(/channel 17; the switch bank has 16/);
   });
 
   it("turns a circuit on with F1, 40 and off with F2, 40, saving the channel", () => {
@@ -136,5 +141,79 @@ describe("CZone switching on the switch bank", () => {
     expect(at(500)).toEqual([]);
     expect(at(1000)).toHaveLength(2);
     expect(lab("standard", "bus-silent").bus.tick(0)).toEqual([]);
+  });
+
+  describe("130060 circuit labels", () => {
+    const labels = (lines: string[]) => {
+      const parser = new FromPgn({ returnNulls: false, useCamel: true, resolveEnums: false, format: -1 });
+      return lines.filter(l => parseYdwgLine(l)!.pgn === 130060)
+        .map(l => (parser.parseString(l) as { fields: Record<string, unknown> } | undefined)?.fields)
+        .filter(Boolean);
+    };
+
+    const SEED_LABELS = [
+      [1, "Cabin Battery"], [2, "Anchor Light"], [3, "Stereo"], [4, "Aquarium"], [5, "Cabin"],
+      [7, "Bilge Pump"], [10, "Chartplotter"], [13, "Nav Lights"], [14, "Cockpit"],
+    ] as const;
+
+    it("names each built-in circuit's 127501 indicator once per label period", () => {
+      const { bus } = lab("standard", "normal", parseCZoneConfig(CZONE_SEED));
+      expect(labels(bus.tick(0))).toEqual(SEED_LABELS.map(([channel, label]) => ({
+        hardwareChannelId: channel, pgn: 127501, dataSourceInstanceFieldNumber: 1, dataSourceInstanceValue: 0,
+        parameterFieldNumber: channel + 1, label,
+      })));
+      expect(labels(bus.tick(1000))).toEqual([]);
+      expect(labels(bus.tick(5000))).toHaveLength(SEED_LABELS.length);
+    });
+
+    it("answers a request for 130060 to the switch bank or to everyone", () => {
+      const { bus, config } = lab("standard");
+      const src = config.devices.find(d => d.role === "switch" && d.instance === 0)!.src;
+      expect(labels(bus.discover(130060, src)).map(f => f!.label)).toEqual(["Nav Lights", "Cockpit"]);
+      expect(labels(bus.discover(130060, 255))).toHaveLength(2);
+      expect(bus.discover(130060, (src + 1) & 0xff)).toEqual([]);
+    });
+
+    it("keeps every built-in circuit off the captured bits of the other circuits", () => {
+      const seed = parseCZoneConfig(CZONE_SEED);
+      const { bus } = lab("standard", "normal", seed);
+      const all = Object.fromEntries(seed.circuits.map(c => [c.channel, 1]));
+      const on = bus.command(0, all).map(l => parseYdwgLine(l)!).filter(f => f.pgn === 65284);
+      const bits = (module: number) => {
+        const d = on.find(f => f.data[2] === module)!.data;
+        return (d[4]! | (d[5]! << 8) | (d[6]! << 16) | (d[7]! << 24)) >>> 0;
+      };
+      expect(bits(0x1a)).toBe((0x2a4c | 0b1_1011_0011) >>> 0);
+      expect(bits(0x1c)).toBe((0x04b2 | 0b101 | (1 << 14)) >>> 0);
+    });
+
+    it("prefers a channel label saved in the simulator over the CZone circuit name", () => {
+      const { bus, config } = lab("standard");
+      const next = structuredClone(config);
+      next.devices.find(d => d.role === "switch")!.channelLabels = { ch13: "Running Lights", ch1: "House" };
+      expect(labels(bus.configure(next, 0)).map(f => f!.label)).toEqual(["House", "Running Lights", "Cockpit"]);
+    });
+
+    it("in proprietary mode, labels only saved names of channels still in 127501", () => {
+      const { bus, config } = lab("proprietary");
+      const next = structuredClone(config);
+      next.devices.find(d => d.role === "switch")!.channelLabels = { ch13: "Running Lights", ch1: "House" };
+      bus.configure(next, 0);
+      expect(labels(bus.discover(130060, 255)).map(f => f!.label)).toEqual(["House"]);
+    });
+
+    it("labels nothing in proprietary mode, where CZone channels aren't in 127501", () => {
+      const { bus } = lab("proprietary");
+      expect(labels(bus.tick(0))).toEqual([]);
+      expect(bus.discover(130060, 255)).toEqual([]);
+    });
+
+    it("defaults the label period for older configs and rejects names over 64 characters", () => {
+      const raw = structuredClone(CZONE_SEED) as Record<string, any>;
+      delete raw.labelPeriodMs;
+      expect(parseCZoneConfig(raw).labelPeriodMs).toBe(5000);
+      raw.circuits[0].name = "x".repeat(65);
+      expect(() => parseCZoneConfig(raw)).toThrow(/longer than 64/);
+    });
   });
 });

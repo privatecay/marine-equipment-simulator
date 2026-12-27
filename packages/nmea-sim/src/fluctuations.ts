@@ -1,4 +1,4 @@
-import { profiles, type Device } from "./profiles.js";
+import { ENGINE_GATEWAY, profiles, type Device } from "./profiles.js";
 
 // Amplitudes are in the editor's units. Unlisted fields (switches, tank type,
 // capacity, etc.) are settings, not noisy measurements.
@@ -55,6 +55,6 @@ export function fluctuatingValues(device: Device, elapsedMs: number): Device["va
       }
     }
   }
-  if (device.role === "s270" && values.rpm === 0) values.fuelRate = values.load = 0;
+  if (device.role === ENGINE_GATEWAY && values.rpm === 0) values.fuelRate = values.load = 0;
   return values;
 }

@@ -36,6 +36,8 @@ it("replies to fragmented directed discovery and broadcasts confirmations to bot
       expect(reply.data[1]! & 3).toBe(0);
     }
     expect(gateway.violations).toMatchObject([{ pgn: 127508 }]);
+    first.socket.write("18EA150E 16 F0 01\r\n");
+    expect(await first.next()).toMatchObject({ src: 21, pgn: 126998 });
   } finally {
     first.socket.destroy();
     second.socket.destroy();

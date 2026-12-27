@@ -181,12 +181,29 @@ img.instrument { display: block; object-fit: contain; }
 .readings div { display: flex; flex-direction: column; justify-content: space-between; overflow-wrap: anywhere; }
 .readings dt { font-size: .82rem; color: var(--muted); }
 .readings dd { font: 500 1.1rem var(--mono); margin-top: .25rem; }
-.channels { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.channels { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .channels dd { font-size: .92rem; }
+.circuit-name { display: block; color: var(--foam); font-weight: 500; }
 .channels dd[data-state="1"] { color: var(--aqua); }
 .channels dd[data-state="0"], .channels dd[data-state="3"],
 .offline .readings dd { color: var(--muted); }
 .channels dd[data-state="2"] { color: var(--red); }
+.pgn-groups { display: grid; gap: 1.1rem; }
+.pgn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; margin-bottom: .55rem; font-size: .8rem; }
+.pgn-number { font: 600 .75rem var(--mono); color: var(--aqua); background: #163330; border-radius: .3rem; padding: .1rem .4rem; }
+.pgn-name { font-weight: 600; }
+.pgn-meta, .pgn-carries { color: var(--muted); }
+.pgn-carries { font-size: .85rem; }
+.pgn-title { font: 600 .75rem/1.4 var(--mono); text-transform: uppercase; letter-spacing: .075em; color: var(--muted); margin-bottom: .6rem; }
+.identity { border-top: 1px solid #ffffff12; padding-top: .9rem; }
+.identity-row + .identity-row { margin-top: .7rem; }
+.identity-row .pgn-head { margin-bottom: .25rem; }
+.identity dl { display: flex; flex-wrap: wrap; gap: .2rem 1.5rem; font-size: .85rem; }
+.identity dl div { display: flex; gap: .45rem; min-width: 0; overflow-wrap: anywhere; }
+.identity dt { color: var(--muted); }
+.identity dd { font-family: var(--mono); }
+.identity dd.summary { font-family: inherit; }
+.identity dd.unset { color: var(--muted); font-family: inherit; font-style: italic; }
 .offline .instrument { opacity: .55; }
 .device-foot { margin-top: .9rem; flex-wrap: wrap; }
 .actions { gap: .5rem; flex-wrap: wrap; }
@@ -255,7 +272,9 @@ td, th { padding: .65rem .15rem; text-align: right; }
 th { background: var(--panel); position: sticky; top: 0; }
 td { border-top: 1px solid var(--line); }
 td:first-child, th:first-child { text-align: left; color: var(--muted); }
-td:last-child { color: var(--aqua); }
+td:nth-child(3) { color: var(--aqua); }
+td .pgn-name { display: block; font: 400 .75rem/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: var(--foam); }
+td.carries, th:last-child { text-align: left; padding-left: 1rem; color: var(--muted); font: .8rem/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
 
 /* Instrument editor */
 dialog {
@@ -266,13 +285,17 @@ dialog {
 }
 dialog::backdrop { background: #020b13cc; }
 form { display: flex; flex-direction: column; max-height: 93dvh; }
-.dialog-head, #controls, .dialog-foot { padding: 1.2rem 1.4rem; }
+.dialog-head, #fields, .dialog-foot { padding: 1.2rem 1.4rem; }
 .dialog-head, .dialog-foot { background: var(--deep); }
 .dialog-foot .actions { justify-content: flex-end; }
-#controls { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-#fields { overflow-wrap: anywhere; }
+/* Chromium doesn't clip a scrolling fieldset, so the fieldset only disables and #fields scrolls. */
+#controls { display: contents; }
+#controls:disabled #fields { opacity: .6; cursor: wait; }
+#fields { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
 #fields h3 { font-size: 1rem; margin-bottom: .75rem; color: var(--aqua); }
 #fields h3:not(:first-child) { margin-top: 1.4rem; }
+#fields h4 { font: 600 .78rem var(--mono); color: var(--muted); margin: 1rem 0 .6rem; }
+#fields h3 + h4 { margin-top: 0; }
 .inputs { display: grid; gap: .9rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .inputs label { align-content: space-between; }
 .hint { margin-top: .65rem; }
@@ -336,7 +359,7 @@ form { display: flex; flex-direction: column; max-height: 93dvh; }
   .channels { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem 1.25rem; }
   .channels div { flex-direction: row; gap: .4rem; align-items: center; }
   .channels dd { margin: 0; }
-  .traffic, .dialog-head, #controls, .dialog-foot { padding: .9rem; }
+  .traffic, .dialog-head, #fields, .dialog-foot { padding: .9rem; }
 }
 @media (max-width: 550px) {
   .device-toggle { font-size: .94rem; }

@@ -11,7 +11,7 @@ export interface GatewayFrame {
 }
 
 export interface VirtualBus {
-  discover(pgn: 60928 | 126996, dst: number): string[];
+  discover(pgn: 60928 | 126996 | 126998 | 130060, dst: number): string[];
   command(bank: number, changes: Record<number, number>): string[];
   /** Any other client frame, after it has been recorded as a violation. */
   receive?(frame: GatewayFrame): string[];
@@ -42,7 +42,9 @@ export async function startGateway(port: number, bus: VirtualBus, host = "0.0.0.
     const { pgn, src, dst, data } = frame;
     if (pgn === 59904 && data.length >= 3) {
       const requested = data[0]! | (data[1]! << 8) | (data[2]! << 16);
-      if (requested === 60928 || requested === 126996) send(bus.discover(requested, dst), [socket]);
+      if (requested === 60928 || requested === 126996 || requested === 126998 || requested === 130060) {
+        send(bus.discover(requested, dst), [socket]);
+      }
     } else if (pgn === 127502 && data.length >= 2) {
       const changes: Record<number, number> = {};
       for (let i = 0; i < 28; i++) {

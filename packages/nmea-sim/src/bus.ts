@@ -1,12 +1,17 @@
 import {
-  encode60928, encode126996Payload, encode127488, encode127489Payload, encode127501,
-  encode127505, encode127506Payload, encode127508, encode128259, encode128267, encode129026, encode129284Payload, encode130306, encode130312,
-  encodeFastPacket, formatYdwgLine,
+  encode60928, encode126996Payload, encode126998Payload, encode127488, encode127489Payload, encode127501,
+  encode127505, encode127506Payload, encode127508, encode128259, encode128267, encode129026, encode129284Payload,
+  encode130060Payload, encode130306, encode130312, encodeFastPacket, formatYdwgLine,
 } from "./codec.js";
 import type { CZoneSwitching } from "./czone.js";
 import { fluctuatingValues } from "./fluctuations.js";
 import type { GatewayFrame, VirtualBus } from "./gateway.js";
-import { circuits, profiles, validateConfig, type BusConfig, type Device } from "./profiles.js";
+import {
+  circuits, ENGINE_GATEWAY, hasChannelLabels, profiles, validateConfig, type BusConfig, type Device,
+} from "./profiles.js";
+
+/** How often channel labels repeat when CZone doesn't set its own period. */
+export const LABEL_PERIOD_MS = 5000;
 
 // Apply scenario changes once so live readings and the RAW encoder use the same sample.
 function sample(d: Device, scenario: string, elapsed: number) {
@@ -25,7 +30,7 @@ function sample(d: Device, scenario: string, elapsed: number) {
   }
   if (anchored && "speed" in values) values.speed = 0;
   if (anchored && "rpm" in values) values.rpm = 0;
-  if (d.role === "s270" && values.rpm === 0) values.fuelRate = values.load = 0;
+  if (d.role === ENGINE_GATEWAY && values.rpm === 0) values.fuelRate = values.load = 0;
   return values;
 }
 
@@ -78,7 +83,7 @@ function frames(d: Device, seq: number, date: Date, czone?: CZoneSwitching) {
       return d.role === "wind" ? [wind] : [single(3, 128267, encode128267(v.depth!, 0.4, sid)), wind];
     }
     case "engine":
-    case "s270": {
+    case ENGINE_GATEWAY: {
       return [
         single(2, 127488, encode127488(d.instance, v.rpm!)),
         ...encodeFastPacket(2, 127489, d.src, encode127489Payload({
@@ -113,6 +118,7 @@ export class DeviceBus implements VirtualBus {
   private started: number;
   private config: BusConfig;
   private nextCZoneStatus = 0;
+  private nextLabels = 0;
 
   constructor(
     config: BusConfig,
@@ -143,6 +149,10 @@ export class DeviceBus implements VirtualBus {
     return this.config.devices.filter(d => d.online && (dst === 255 || dst === d.src));
   }
 
+  get labelPeriodMs() {
+    return this.czone?.config.labelPeriodMs ?? LABEL_PERIOD_MS;
+  }
+
   /** Last samples actually sent, kept separate from the editable configuration. */
   get liveReadings() {
     return Object.fromEntries(this.samples);
@@ -164,11 +174,22 @@ export class DeviceBus implements VirtualBus {
     validateConfig(config);
     // A channel edited in the manager acts like a CZone keypad press: status, but no command frame.
     const before = this.czoneDevice();
+    const previous = new Map(this.active().map(d => [d.src, d]));
     const claims = this.reconfigure(config, now);
     const after = this.czoneDevice();
     if (this.czone?.config.reportOnChange && before && after && before.src === after.src) {
       const modules = this.czone.changedModules(channelsOf(before.values), channelsOf(after.values));
       if (modules.size) claims.push(...this.czoneStatus(after, now, modules));
+    }
+    // Announce edited labels so connected clients needn't ask again.
+    const date = new Date(now);
+    for (const d of this.active()) {
+      const old = previous.get(d.src);
+      if (!old) continue;
+      if (old.label !== d.label) claims.push(...this.configurationInfo(d, date));
+      if (JSON.stringify(this.channelLabels(old)) !== JSON.stringify(this.channelLabels(d))) {
+        claims.push(...this.labels(d, date));
+      }
     }
     return claims;
   }
@@ -198,7 +219,38 @@ export class DeviceBus implements VirtualBus {
     return claims;
   }
 
-  discover(pgn: 60928 | 126996, dst: number, date = new Date()) {
+  /**
+   * Names for the channels this bank reports in 127501: the saved label, else the CZone circuit
+   * name. In proprietary mode CZone channels aren't in 127501, so nothing names them.
+   */
+  private channelLabels(device: Device): Array<[number, string]> {
+    if (!hasChannelLabels(device.role)) return [];
+    const czone = device.instance === this.czone?.config.bankInstance ? this.czone : undefined;
+    return circuits.flatMap((_, i): Array<[number, string]> => {
+      const channel = i + 1;
+      const circuit = czone?.onChannel(channel);
+      if (circuit && !czone!.reports(127501)) return [];
+      const label = device.channelLabels?.[`ch${channel}`] ?? circuit?.name;
+      return label ? [[channel, label]] : [];
+    });
+  }
+
+  /** One 130060 per named channel: indicator N of 127501 bank B is instance field 1, parameter field N + 1. */
+  private labels(device: Device, date: Date) {
+    return this.channelLabels(device).flatMap(([channel, label]) => encodeFastPacket(6, 130060, device.src,
+      encode130060Payload({
+        hardwareChannelId: channel, pgn: 127501, instanceField: 1, instance: device.instance,
+        parameterField: channel + 1, label,
+      }), this.sequence(device.src), date));
+  }
+
+  private configurationInfo(device: Device, date: Date) {
+    return encodeFastPacket(6, 126998, device.src, encode126998Payload(device.label), this.sequence(device.src), date);
+  }
+
+  discover(pgn: 60928 | 126996 | 126998 | 130060, dst: number, date = new Date()) {
+    if (pgn === 130060) return this.active(dst).flatMap(d => this.labels(d, date));
+    if (pgn === 126998) return this.active(dst).flatMap(d => this.configurationInfo(d, date));
     return this.active(dst).flatMap(d => {
       const profile = profiles[d.role]!;
       if (pgn === 60928) {
@@ -277,6 +329,10 @@ export class DeviceBus implements VirtualBus {
         this.nextCZoneStatus = now + this.czone.config.statusPeriodMs;
         lines.push(...this.czoneStatus(device, now));
       }
+    }
+    if (now >= this.nextLabels) {
+      this.nextLabels = now + this.labelPeriodMs;
+      for (const d of this.active()) lines.push(...this.labels(d, date));
     }
     return lines;
   }

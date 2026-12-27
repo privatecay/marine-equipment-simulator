@@ -84,7 +84,7 @@ try {
   await until("Signal K connected over RAW TCP", async () => (await state()).clients > 0);
   await until("initial voltage", async () => (await batteries())[0]?.voltage.value === 12.74);
   const engine = () => json(`${sk}/signalk/v1/api/vessels/self/propulsion/port`);
-  await until("Hyundai SeasAll S270: RPM, fuel rate, oil temperature, voltage and load", async () => {
+  await until("YDEG-04 for the Hyundai SeasAll S270: RPM, fuel rate, oil temperature, voltage and load", async () => {
     const port = await engine();
     return Math.round(port.revolutions?.value * 60) === 2450 &&
       Math.abs(port.fuel?.rate?.value * 3600000 - 22.5) < 0.001 &&

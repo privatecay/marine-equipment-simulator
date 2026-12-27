@@ -83,6 +83,22 @@ test("migrates one saved configuration and persists the active boat, names and i
   expect((await start()).boats).toEqual(deleted.boats);
 });
 
+test("saved and imported S270 engines load as the YDEG-04 gateway that sends their data", async () => {
+  const gateway = (await start()).profiles["yacht-devices-ydeg-04"].template;
+  await server!.close();
+  server = undefined;
+  const engine = { ...gateway, role: "s270", modelId: "Hyundai SeasAll S270", label: "Port engine" };
+  const config = { scenario: "normal", devices: [engine] };
+  await writeFile(join(directory, "devices.json"), JSON.stringify({
+    revision: 4, activeBoat: "a", boats: [{ id: "a", name: "Old", config }],
+  }));
+  const loaded = await start();
+  const upgraded = { ...engine, role: "yacht-devices-ydeg-04", modelId: "YDEG-04" };
+  expect(loaded.config.devices).toEqual([upgraded]);
+  const imported = await change(loaded, { action: "import", name: "Exported", config });
+  expect(imported.config.devices).toEqual([upgraded]);
+});
+
 test("rejects invalid actions and serializes competing boat and configuration writes", async () => {
   const initial = await start();
   const { revision, config } = initial;

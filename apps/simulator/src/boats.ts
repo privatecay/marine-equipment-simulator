@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { defaultConfig, splitFactoryInstruments, validateConfig, type BusConfig } from "../../../packages/nmea-sim/dist/index.js";
+import {
+  defaultConfig, splitFactoryInstruments, upgradeConfig, validateConfig, type BusConfig,
+} from "../../../packages/nmea-sim/dist/index.js";
 
 interface Boat { id: string; name: string; config: BusConfig }
 export interface Fleet { revision: number; activeBoat: string; boats: Boat[] }
@@ -29,12 +31,14 @@ export function loadFleet(contents?: string): Fleet {
   if (!Number.isSafeInteger(saved?.revision) || saved.revision < 0) throw new Error("Invalid devices.json revision");
   if (!("boats" in saved) && !("activeBoat" in saved)) {
     // Keep legacy data untouched on disk until the first successful save.
-    validateConfig(saved.config);
-    const config = splitFactoryInstruments(saved.config);
+    const upgraded = upgradeConfig(saved.config);
+    validateConfig(upgraded);
+    const config = splitFactoryInstruments(upgraded);
     const revision = saved.revision + (config === saved.config ? 0 : 1);
     return { revision, activeBoat: "my-boat", boats: [{ id: "my-boat", name: "My Boat", config }] };
   }
   if (!Array.isArray(saved.boats)) throw new Error("Invalid devices.json boats");
+  saved.boats = saved.boats.map((boat: Boat) => boat?.config ? { ...boat, config: upgradeConfig(boat.config) } : boat);
   const ids = new Set<string>();
   const names = new Set<string>();
   for (const boat of saved.boats) {
@@ -81,8 +85,8 @@ export function changeBoat(fleet: Fleet, command: BoatAction): Fleet {
   if (action === "clone") next = structuredClone(active(fleet).config);
   if (action === "import") {
     if (!config) throw new Error("Missing boat configuration.");
-    validateConfig(config);
-    next = config;
+    next = upgradeConfig(config);
+    validateConfig(next);
   }
   const boat = { id: randomUUID(), name, config: next };
   return { ...fleet, activeBoat: boat.id, boats: [...fleet.boats, boat] };

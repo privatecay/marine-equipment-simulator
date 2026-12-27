@@ -21,6 +21,11 @@ export interface CZoneConfig {
   /** 65284 byte 3; varies between boats. */
   statusByte: number;
   statusPeriodMs: number;
+  /**
+   * How often circuit names go out as 130060 labels. They are also sent on request. Whether CZone
+   * sends these is unverified; only channels reported in 127501 are labelled.
+   */
+  labelPeriodMs: number;
   reportOnChange: boolean;
   sequenceTimeoutMs: number;
   sequenceKey: SequenceField[];
@@ -30,11 +35,15 @@ export interface CZoneConfig {
   circuits: CZoneCircuit[];
 }
 
-/** Module, bit and other bits come from captures in the plugin's tests; IDs and channels are invented. */
+/**
+ * Modules, other bits and the Nav Lights and Cockpit bits come from captures in the plugin's
+ * tests. The other bits, all IDs and channels are invented; channels follow Conn's mock boat.
+ */
 export const CZONE_SEED = {
   bankInstance: 0,
   statusByte: "0x1F",
   statusPeriodMs: 1000,
+  labelPeriodMs: 5000,
   reportOnChange: true,
   sequenceTimeoutMs: 1000,
   sequenceKey: ["source", "circuitId", "senderId"],
@@ -47,8 +56,15 @@ export const CZONE_SEED = {
     { module: "0x1C", otherBits: "0x000004B2" },
   ],
   circuits: [
-    { name: "Bimini", circuitId: "0x10", statusModule: "0x1A", statusBit: 4, channel: 13 },
-    { name: "Deck", circuitId: "0x11", statusModule: "0x1C", statusBit: 14, channel: 14 },
+    { name: "Cabin Battery", circuitId: "0x12", statusModule: "0x1A", statusBit: 0, channel: 1 },
+    { name: "Anchor Light", circuitId: "0x13", statusModule: "0x1A", statusBit: 1, channel: 2 },
+    { name: "Stereo", circuitId: "0x18", statusModule: "0x1A", statusBit: 8, channel: 3 },
+    { name: "Aquarium", circuitId: "0x14", statusModule: "0x1A", statusBit: 5, channel: 4 },
+    { name: "Cabin", circuitId: "0x15", statusModule: "0x1A", statusBit: 7, channel: 5 },
+    { name: "Bilge Pump", circuitId: "0x16", statusModule: "0x1C", statusBit: 0, channel: 7 },
+    { name: "Chartplotter", circuitId: "0x17", statusModule: "0x1C", statusBit: 2, channel: 10 },
+    { name: "Nav Lights", circuitId: "0x10", statusModule: "0x1A", statusBit: 4, channel: 13 },
+    { name: "Cockpit", circuitId: "0x11", statusModule: "0x1C", statusBit: 14, channel: 14 },
   ],
 };
 
@@ -100,6 +116,7 @@ export function parseCZoneConfig(raw: unknown): CZoneConfig {
   }));
   const circuits = c.circuits.map((x: any, i: number): CZoneCircuit => {
     if (typeof x?.name !== "string" || !x.name.trim()) throw new Error(`CZone config: circuits[${i}].name is required`);
+    if (x.name.length > 64) throw new Error(`CZone config: circuits[${i}].name is longer than 64 characters`);
     return {
       name: x.name,
       circuitId: integer(x.circuitId, `${x.name}.circuitId`, 0xffff),
@@ -127,6 +144,8 @@ export function parseCZoneConfig(raw: unknown): CZoneConfig {
     bankInstance: integer(c.bankInstance, "bankInstance", 252),
     statusByte: integer(c.statusByte, "statusByte", 0xff),
     statusPeriodMs: integer(c.statusPeriodMs, "statusPeriodMs", 60_000, 100),
+    // Absent from configs written before labels existed.
+    labelPeriodMs: integer(c.labelPeriodMs ?? 5000, "labelPeriodMs", 600_000, 1000),
     reportOnChange: c.reportOnChange !== false,
     sequenceTimeoutMs: integer(c.sequenceTimeoutMs, "sequenceTimeoutMs", 60_000),
     sequenceKey,

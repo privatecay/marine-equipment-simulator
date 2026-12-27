@@ -5,7 +5,8 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import { join } from "node:path";
 import {
-  CZoneSwitching, DeviceBus, profiles, scenarios, startGateway, validateConfig, type BusConfig, type CZoneOptions,
+  CZoneSwitching, DeviceBus, LABEL_LIMITS, PGN_NAMES, profiles, scenarios, startGateway, upgradeConfig, validateConfig,
+  type BusConfig, type CZoneOptions,
 } from "../../../packages/nmea-sim/dist/index.js";
 import { active, changeBoat, loadFleet, updateActive, type BoatAction, type Fleet } from "./boats.js";
 import { startCatalog } from "./catalog-sync.js";
@@ -46,7 +47,10 @@ async function readState(req: IncomingMessage): Promise<Change> {
   const next = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   if (!Number.isSafeInteger(next?.revision) || next.revision < 0) throw new Error("Invalid revision.");
   if (("boat" in next) === ("config" in next)) throw new Error("Provide either a configuration or a boat action.");
-  if ("config" in next) validateConfig(next.config);
+  if ("config" in next) {
+    next.config = upgradeConfig(next.config);
+    validateConfig(next.config);
+  }
   else if (!next.boat || typeof next.boat !== "object" || Array.isArray(next.boat)) throw new Error("Invalid boat action.");
   return next;
 }
@@ -182,6 +186,12 @@ export async function startSimulator({
       boats: state.boats.map(({ id, name }) => ({ id, name })), config: active(state).config,
       profiles, scenarios, artwork: catalog.current.artwork, catalog: catalog.status,
       liveReadings: bus.liveReadings, clients: gateway.clients, recent: gateway.recent,
+      pgnNames: PGN_NAMES, labelLimits: LABEL_LIMITS, labelPeriodMs: bus.labelPeriodMs,
+      czone: czone ? {
+        mode: czone.mode, bankInstance: czone.config.bankInstance, statusPeriodMs: czone.config.statusPeriodMs,
+        reports: czone.config.modes[czone.mode].reports,
+        circuits: czone.config.circuits.map(({ name, channel }) => ({ name, channel })),
+      } : null,
     });
   });
   let withdraw: (() => Promise<void>) | undefined;

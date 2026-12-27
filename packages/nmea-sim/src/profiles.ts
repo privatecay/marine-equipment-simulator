@@ -11,6 +11,10 @@ export interface Device {
   periodMs: number;
   online: boolean;
   values: Record<string, number>;
+  /** Installer label, sent as 126998 Installation Description #1. */
+  label?: string;
+  /** Switch channel names by reading key (ch1…), sent as 130060 labels. */
+  channelLabels?: Record<string, string>;
 }
 export interface BusConfig {
   scenario: string;
@@ -27,17 +31,96 @@ export const scenarios = {
   "bus-silent": "Silent bus",
 };
 
-type Profile = Omit<Simulation, "defaults"> & { template: Device };
+export const PGN_NAMES: Record<number, string> = {
+  60928: "ISO Address Claim",
+  65284: "CZone Switch Status",
+  126996: "Product Information",
+  126998: "Configuration Information",
+  127488: "Engine Parameters, Rapid Update",
+  127489: "Engine Parameters, Dynamic",
+  127501: "Binary Switch Bank Status",
+  127505: "Fluid Level",
+  127506: "DC Detailed Status",
+  127508: "Battery Status",
+  128259: "Speed",
+  128267: "Water Depth",
+  129026: "COG & SOG, Rapid Update",
+  129284: "Navigation Data",
+  130060: "Label",
+  130306: "Wind Data",
+  130312: "Temperature",
+};
+
+/** Which PGN carries which reading or identity field of a device. */
+export interface PgnUse {
+  pgn: number;
+  name: string;
+  /** Reading keys, or the device properties modelId, serialCode, manufacturerCode, uniqueNumber, label, channelLabels. */
+  fields: string[];
+  /** device: at the device's period. request: when asked, and when the data changes. labels: at the label period and when asked. */
+  schedule: "device" | "request" | "labels";
+  /** Added to the device's first instance. Absent when the PGN has no instance field. */
+  instanceOffset?: number;
+  note?: string;
+}
+
+const DC_TYPES = ["Battery", "Alternator", "Converter", "Solar cell", "Wind generator"];
+
+// Mirrors frames() in bus.ts; a test keeps the two in step.
+const READINGS: Record<string, Array<[number, string[], { instanced?: boolean; note?: string }?]>> = {
+  switch: [[127501, [], { instanced: true }]],
+  battery: [[127508, ["voltage", "current", "temperature"], { instanced: true }]],
+  tank: [[127505, ["fluid", "level", "capacity"], { instanced: true }]],
+  multisensor: [[128267, ["depth"]], [130312, ["temperature"], { instanced: true }], [128259, ["speed"]]],
+  wind: [[130306, ["wind", "angle"], { note: "Apparent wind" }]],
+  environment: [[128267, ["depth"]], [130306, ["wind", "angle"], { note: "Apparent wind" }]],
+  engine: [[127488, ["rpm"], { instanced: true }], [127489, ["oil", "voltage", "fuelRate", "load"], { instanced: true }]],
+  navigation: [
+    [129026, ["course", "speed"]],
+    [129284, ["distance", "bearing"], { note: "Closing velocity is derived from speed, course and bearing" }],
+  ],
+};
+/** The YDEG-04, translating the Hyundai SeasAll S270's engine CAN to NMEA 2000. */
+export const ENGINE_GATEWAY = "yacht-devices-ydeg-04";
+READINGS[ENGINE_GATEWAY] = READINGS.engine!;
+
+function pgnUses(role: string, { fields, dcChannels }: Pick<Simulation, "fields" | "dcChannels">): PgnUse[] {
+  const use = (pgn: number, keys: string[], schedule: PgnUse["schedule"], extra: Partial<PgnUse> = {}): PgnUse =>
+    ({ pgn, name: PGN_NAMES[pgn]!, fields: keys, schedule, ...extra });
+  const readings = dcChannels
+    ? dcChannels.flatMap(({ voltage, current, dcType }, instanceOffset) => [
+      ...(dcType === undefined ? [] : [use(127506, [], "device", { instanceOffset, note: `DC type: ${DC_TYPES[dcType]}` })]),
+      use(127508, [voltage, current], "device", { instanceOffset }),
+    ])
+    : READINGS[role]!.map(([pgn, keys, { instanced, note } = {}]) => use(pgn,
+      role === "switch" ? Object.keys(fields) : keys.filter(key => key in fields), "device",
+      { ...(instanced && { instanceOffset: 0 }), ...(note && { note }) }));
+  return [
+    ...readings,
+    use(60928, ["manufacturerCode", "uniqueNumber"], "request", { note: "Also sent when a client connects" }),
+    use(126996, ["modelId", "serialCode"], "request"),
+    use(126998, ["label"], "request", { note: "Installation Description #1" }),
+    ...(role === "switch" ? [use(130060, ["channelLabels"], "labels", { note: "One label per named channel of 127501" })] : []),
+  ];
+}
+
+type Profile = Omit<Simulation, "defaults"> & { template: Device; pgns: PgnUse[] };
 
 // The catalog defines the product. These synthetic identities belong to the lab.
 function profile(role: string, src: number, uniqueNumber: number, serialCode = "LAB-" + src): Profile {
   const { defaults, ...definition } = simulations[role]!;
   return {
     ...definition,
+    pgns: pgnUses(role, definition),
     template: { ...structuredClone(defaults), role, src, uniqueNumber, serialCode, instance: 0,
       periodMs: definition.dcChannels ? 1500 : 1000, online: true },
   };
 }
+
+const environmentFields = {
+  depth: { ...simulations.multisensor!.fields.depth!, max: 11000 },
+  ...simulations.wind!.fields,
+};
 
 export const profiles: Record<string, Profile> = {
   switch: profile("switch", 43, 100421),
@@ -46,7 +129,7 @@ export const profiles: Record<string, Profile> = {
   multisensor: profile("multisensor", 65, 401990, "AIR-401990"),
   wind: profile("wind", 70, 401995, "AIR-401995"),
   engine: profile("engine", 66, 401991),
-  s270: profile("s270", 66, 402270),
+  [ENGINE_GATEWAY]: profile(ENGINE_GATEWAY, 66, 402270),
   tank: profile("tank", 67, 401992),
   "victron-energy-smartsolar-mppt-100-30": profile("victron-energy-smartsolar-mppt-100-30", 72, 204820),
   "victron-energy-orion-xs-12-12-50": profile("victron-energy-orion-xs-12-12-50", 73, 204821),
@@ -57,13 +140,17 @@ export const profiles: Record<string, Profile> = {
       ...profile("multisensor", 65, 401990, "AIR-401990").template,
       role: "environment", modelId: "DST810 + 220WX", values: { depth: 4.8, wind: 4.2, angle: 37 },
     },
-    fields: {
-      depth: { ...simulations.multisensor!.fields.depth!, max: 11000 },
-      ...simulations.wind!.fields,
-    },
+    fields: environmentFields,
+    pgns: pgnUses("environment", { fields: environmentFields }),
     deviceClass: 60, deviceFunction: 130, productCode: 404, instanceGroup: "environment",
   },
 };
+
+export const LABEL_LIMITS = { label: 70, channelLabel: 32 };
+
+export function hasChannelLabels(role: string) {
+  return profiles[role]?.pgns.some(use => use.pgn === 130060) ?? false;
+}
 
 export const circuits = Object.values(profiles.switch!.fields).map(field => field.label);
 
@@ -79,6 +166,39 @@ export function defaultConfig(): BusConfig {
       values: { fluid, level: fluid === 1 ? 62 : 28, capacity: fluid === 1 ? 260 : 120 } });
   }
   return { scenario: "normal", devices };
+}
+
+// The S270 engine isn't on NMEA 2000; its YDEG-04 gateway is. Saved boats and exports still name the engine.
+const RETIRED: Record<string, { role: string; modelId: string }> = {
+  s270: { role: ENGINE_GATEWAY, modelId: "Hyundai SeasAll S270" },
+};
+
+// Readings a profile gained after boats were saved, e.g. Control 1 outputs 15 and 16.
+function missingReadings(d: Device) {
+  const profile = Object.hasOwn(profiles, d?.role) ? profiles[d.role] : undefined;
+  if (!profile || !d.values || typeof d.values !== "object") return [];
+  return Object.keys(profile.fields).filter(key => !Object.hasOwn(d.values, key));
+}
+
+/**
+ * Moves devices on retired profiles to their replacement and adds readings a profile has gained,
+ * keeping address, instance, saved readings and labels.
+ */
+export function upgradeConfig(config: BusConfig): BusConfig {
+  if (!Array.isArray(config?.devices)) return config;
+  const upgrade = (device: Device) => {
+    const retired = Object.hasOwn(RETIRED, device?.role) ? RETIRED[device.role]! : undefined;
+    const d = retired ? {
+      ...device, role: retired.role,
+      modelId: device.modelId === retired.modelId ? profiles[retired.role]!.template.modelId : device.modelId,
+    } : device;
+    const missing = missingReadings(d);
+    if (!missing.length) return d;
+    const defaults = profiles[d.role]!.template.values;
+    return { ...d, values: { ...d.values, ...Object.fromEntries(missing.map(key => [key, defaults[key]!])) } };
+  };
+  const devices = config.devices.map(upgrade);
+  return devices.every((d, i) => d === config.devices[i]) ? config : { ...config, devices };
 }
 
 /** Split only the original factory pair, keeping the depth identity and all manual readings. */
@@ -130,7 +250,22 @@ export function validateConfig(config: BusConfig): void {
       if (used.has(key)) throw new Error(`Duplicate ${key}`);
       used.add(key);
     }
-    if (Object.keys(d).some(key => !Object.hasOwn(template, key))) throw new Error("Unknown device property");
+    const optional = hasChannelLabels(d.role) ? ["label", "channelLabels"] : ["label"];
+    if (Object.keys(d).some(key => !Object.hasOwn(template, key) && !optional.includes(key))) {
+      throw new Error("Unknown device property");
+    }
+    const text = (value: unknown, max: number) =>
+      typeof value === "string" && value === value.trim() && value.length > 0 && value.length <= max && /^[ -~]+$/.test(value);
+    if (d.label !== undefined && !text(d.label, LABEL_LIMITS.label)) {
+      throw new Error(`Installer label must be 1–${LABEL_LIMITS.label} printable ASCII characters.`);
+    }
+    if (d.channelLabels !== undefined) {
+      const labels = d.channelLabels;
+      if (!labels || typeof labels !== "object" || Array.isArray(labels) || Object.entries(labels)
+        .some(([key, value]) => !Object.hasOwn(fields, key) || !text(value, LABEL_LIMITS.channelLabel))) {
+        throw new Error(`Channel labels must be 1–${LABEL_LIMITS.channelLabel} printable ASCII characters.`);
+      }
+    }
     if (!d.values || Object.keys(d.values).length !== Object.keys(fields).length) throw new Error("Invalid readings");
     for (const [key, { label, min, max, step }] of Object.entries(fields)) {
       const v = d.values[key]!;

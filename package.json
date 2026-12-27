@@ -25,6 +25,7 @@
     "start": "cd apps/simulator && node dist/main.js",
     "dev": "pnpm build && pnpm start",
     "dev:simulator": "pnpm dev",
+    "lab:mac": "sh scripts/dev-mac.sh",
     "test": "vitest run",
     "test:e2e": "pnpm build && playwright test",
     "library:update": "node scripts/update-library.mjs",

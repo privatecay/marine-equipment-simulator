@@ -77,16 +77,26 @@ on readings or controls. Bonjour metadata is not authentication.
    to review its readings, power, timing and identity. Confirm **Add to boat**
    to return to the simulator. Each copy gets its own identity and settings.
 3. Expand an instrument row to see readings, edit, duplicate or remove it.
+   Readings are grouped under the PGN that carries them, with its instance and
+   rate. **Identity and labels** lists the PGNs a client must request: address
+   claim (60928), product information (126996), configuration information
+   (126998) and, for switch banks, channel labels (130060).
    Power switches work with the rows closed. **Gentle fluctuations** shows
    live readings on powered instruments. Other scenarios can change transmitted
    values while the rows show saved settings. Use the pulse button to see
-   recent network traffic.
-4. Toggle instruments on or off in the list or choose a scenario. Switch
+   recent network traffic, including what each PGN carries.
+4. **Edit** sets labels. Every device has an optional **Installer label**,
+   sent as 126998 Installation Description #1 when requested and whenever it
+   changes. Switch banks also take a label per channel, sent as a 130060
+   Label for that indicator of the bank's 127501 every 5 s, on request and when
+   changed. Labels are 1–70 (installer) or 1–32 (channel) printable ASCII
+   characters and are saved, exported and imported with the boat.
+5. Toggle instruments on or off in the list or choose a scenario. Switch
    channels are numbered; the simulator does not assume what is wired to
-   them. Channel scenarios affect switch instance 0. Each boat
+   them unless you label them. Channel scenarios affect switch instance 0. Each boat
    saves its own settings and scenario, not the momentary fluctuations. Activating
    a boat restarts its scenario clock.
-5. **My boats** → **Export** downloads just the active boat as versioned JSON.
+6. **My boats** → **Export** downloads just the active boat as versioned JSON.
    Review model names and serial numbers before sharing. **Import** saves a new
    boat; enter a different name if the original already exists.
 
@@ -149,12 +159,23 @@ reports status without a command frame. The built-in circuits are:
 
 | Circuit | Circuit ID | Status module | Bit | Channel |
 |---|---|---|---|---|
-| Bimini | `0x10` | `0x1A` | 4 | 13 |
-| Deck | `0x11` | `0x1C` | 14 | 14 |
+| Cabin Battery | `0x12` | `0x1A` | 0 | 1 |
+| Anchor Light | `0x13` | `0x1A` | 1 | 2 |
+| Stereo | `0x18` | `0x1A` | 8 | 3 |
+| Aquarium | `0x14` | `0x1A` | 5 | 4 |
+| Cabin | `0x15` | `0x1A` | 7 | 5 |
+| Bilge Pump | `0x16` | `0x1C` | 0 | 7 |
+| Chartplotter | `0x17` | `0x1C` | 2 | 10 |
+| Nav Lights | `0x10` | `0x1A` | 4 | 13 |
+| Cockpit | `0x11` | `0x1C` | 14 | 14 |
 
-The status modules, bits and other status bits come from captured traffic in
+The status modules and other status bits come from captured traffic in
 [signalk-czone](https://github.com/mattsmitchell/signalk-czone) (commit
-`e4facaa`, MIT). The circuit IDs and channels are invented. To use your own
+`e4facaa`, MIT), as do the bits for Nav Lights and Cockpit, which use the
+captured Bimini and Deck slots. The other bits, the circuit IDs and the
+channels are invented. The channels match Conn's mock boat, so the scenarios
+switch the anchor light (2) and bilge pump (7). The manager shows each name
+under its channel on the CZone switch bank. To use your own
 circuits, set `SIM_CZONE_CONFIG` to a JSON file in the data directory, for
 example `/data/czone.json`. Use the same fields as `CZONE_SEED` in
 `packages/nmea-sim/src/czone.ts`.
@@ -167,6 +188,13 @@ are assumptions, each a field in the file:
 - **`statusPeriodMs` and `reportOnChange`:** status is sent every second and on every change.
 - **`statusByte`:** status byte 3 is `0x1F`.
 - **`modes`:** which PGNs each mode accepts and reports.
+- **`labelPeriodMs`:** circuit names are sent as standard Label (130060) frames
+  every 5 s, and to anyone sending an ISO Request for 130060. Each label names its
+  circuit's indicator in 127501: instance field 1 is the bank, and parameter field
+  N + 1 is channel N. Plotters show CZone names, but how CZone actually sends
+  them is unknown. A channel label saved in the simulator replaces the circuit
+  name. In `proprietary` mode the CZone channels aren't in 127501, so they
+  aren't labelled.
 
 Replace them with captures from a boat when you have them.
 

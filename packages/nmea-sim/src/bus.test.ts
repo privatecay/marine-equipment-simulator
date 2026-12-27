@@ -1,7 +1,9 @@
 import { FromPgn } from "@canboat/canboatjs";
 import { catalog, simulations } from "@privatecay/device-library";
 import { describe, expect, it } from "vitest";
-import { defaultConfig, DeviceBus, parseYdwgLine, profiles, splitFactoryInstruments, validateConfig } from "./index.js";
+import {
+  defaultConfig, DeviceBus, ENGINE_GATEWAY, parseYdwgLine, profiles, splitFactoryInstruments, upgradeConfig, validateConfig,
+} from "./index.js";
 
 const decode = (lines: string[]) => lines.map(line => parseYdwgLine(line)!);
 
@@ -40,8 +42,8 @@ describe("virtual devices", () => {
     expect(config).toEqual(saved);
   });
 
-  it("sends one S270 instance across rapid and dynamic messages without inventing a battery", () => {
-    const engine = structuredClone(profiles.s270!.template);
+  it("sends one YDEG-04 engine instance across rapid and dynamic messages without inventing a battery", () => {
+    const engine = structuredClone(profiles[ENGINE_GATEWAY]!.template);
     engine.instance = 1;
     const config = { scenario: "normal", devices: [engine] };
     const bus = new DeviceBus(config, () => true, 0);
@@ -70,15 +72,44 @@ describe("virtual devices", () => {
     expect(engine.values.fuelRate).toBe(22.5);
   });
 
-  it("reserves engine instances across legacy ECUs and S270 gateways", () => {
+  it("reserves engine instances across legacy ECUs and YDEG-04 gateways", () => {
     const generic = profiles.engine!.template;
-    const hyundai = { ...profiles.s270!.template, src: 71 };
+    const hyundai = { ...profiles[ENGINE_GATEWAY]!.template, src: 71 };
     const config = { scenario: "normal", devices: [generic, hyundai] };
     expect(() => validateConfig(config)).toThrow("Duplicate engine instance 0");
     hyundai.instance = 1;
     validateConfig(config);
     hyundai.values = { ...hyundai.values, load: 101 };
     expect(() => validateConfig(config)).toThrow("Engine load");
+  });
+
+  it("moves saved S270 engines to the YDEG-04 gateway that actually sends their data", () => {
+    const config = defaultConfig();
+    const gateway = config.devices.find(d => d.role === ENGINE_GATEWAY)!;
+    const custom = { ...gateway, src: 80, instance: 1, uniqueNumber: 402271, serialCode: "PORT", modelId: "Port engine" };
+    Object.assign(gateway, { role: "s270", modelId: "Hyundai SeasAll S270", label: "Starboard" });
+    config.devices.push({ ...custom, role: "s270" });
+    expect(() => validateConfig(config)).toThrow();
+    const upgraded = upgradeConfig(config);
+    validateConfig(upgraded);
+    expect(upgraded.devices.filter(d => d.src === 66 || d.src === 80)).toEqual([
+      { ...gateway, role: ENGINE_GATEWAY, modelId: "YDEG-04" }, custom,
+    ]);
+    expect(upgradeConfig(upgraded)).toBe(upgraded);
+    expect(profiles.s270).toBeUndefined();
+  });
+
+  it("adds Control 1 outputs 15 and 16 to banks saved with 14 channels, keeping the others", () => {
+    const config = defaultConfig();
+    const bank = config.devices.find(d => d.role === "switch")!;
+    delete bank.values.ch15;
+    delete bank.values.ch16;
+    bank.values.ch14 = 1;
+    expect(() => validateConfig(config)).toThrow("Invalid readings");
+    const upgraded = upgradeConfig(config);
+    validateConfig(upgraded);
+    expect(upgraded.devices.find(d => d.role === "switch")!.values).toEqual({ ...bank.values, ch15: 0, ch16: 0 });
+    expect(upgradeConfig(upgraded)).toBe(upgraded);
   });
 
   it("varies actual RAW readings around fixed baselines without changing switches or persisting noise", () => {
@@ -237,6 +268,104 @@ describe("virtual devices", () => {
       const config = defaultConfig();
       Object.assign(config.devices[0]!, patch);
       expect(() => validateConfig(config)).toThrow();
+    }
+  });
+});
+
+describe("PGN map", () => {
+  it("lists exactly the PGNs each device sends at its period, with every reading in exactly one", () => {
+    for (const [role, { template, pgns, fields }] of Object.entries(profiles)) {
+      const periodic = pgns.filter(use => use.schedule === "device");
+      const bus = new DeviceBus({ scenario: "normal", devices: [template] }, () => true, 0);
+      expect(new Set(periodic.map(use => use.pgn)), role).toEqual(new Set(decode(bus.tick(0)).map(f => f.pgn)));
+      expect(periodic.flatMap(use => use.fields).sort(), role).toEqual(Object.keys(fields).sort());
+      expect(pgns.filter(use => use.schedule !== "device").map(use => use.pgn), role)
+        .toEqual(role === "switch" ? [60928, 126996, 126998, 130060] : [60928, 126996, 126998]);
+    }
+  });
+
+  it("places each charger channel's readings at its own instance", () => {
+    const uses = profiles["victron-energy-smartsolar-mppt-100-30"]!.pgns.filter(use => use.schedule === "device");
+    expect(uses.map(({ pgn, fields, instanceOffset }) => ({ pgn, fields, instanceOffset }))).toEqual([
+      { pgn: 127506, fields: [], instanceOffset: 0 }, { pgn: 127508, fields: ["voltage", "current"], instanceOffset: 0 },
+      { pgn: 127506, fields: [], instanceOffset: 1 }, { pgn: 127508, fields: ["pvVoltage", "pvCurrent"], instanceOffset: 1 },
+    ]);
+  });
+});
+
+describe("saved labels", () => {
+  const parse = (lines: string[]) => {
+    const parser = new FromPgn({ returnNulls: false, useCamel: true, resolveEnums: false, format: -1 });
+    return lines.map(line => parser.parseString(line) as { pgn: number; src: number; fields: Record<string, unknown> } | undefined)
+      .filter(message => message);
+  };
+  const labelled = () => {
+    const config = defaultConfig();
+    const shunt = config.devices.find(d => d.src === 21)!;
+    shunt.label = "House bank";
+    const bank = config.devices.find(d => d.role === "switch")!;
+    bank.channelLabels = { ch2: "Anchor Light", ch7: "Bilge Pump" };
+    return { config, shunt, bank };
+  };
+
+  it("answers 126998 with the installer label, or empty descriptions when none is saved", () => {
+    const { config } = labelled();
+    const bus = new DeviceBus(config, () => true, 0);
+    expect(parse(bus.discover(126998, 21))).toMatchObject([
+      { pgn: 126998, src: 21, fields: { installationDescription1: "House bank" } },
+    ]);
+    const [other] = parse(bus.discover(126998, 22));
+    expect(other?.fields.installationDescription1 ?? "").toBe("");
+    expect(parse(bus.discover(126998, 255))).toHaveLength(config.devices.length);
+  });
+
+  it("sends each named switch channel as a 130060 label, repeating and on request", () => {
+    const { config, bank } = labelled();
+    const bus = new DeviceBus(config, () => true, 0);
+    const labels = (lines: string[]) => parse(lines).filter(m => m!.pgn === 130060).map(m => m!.fields);
+    const expected = [[2, "Anchor Light"], [7, "Bilge Pump"]].map(([channel, label]) => ({
+      hardwareChannelId: channel, pgn: 127501, dataSourceInstanceFieldNumber: 1, dataSourceInstanceValue: bank.instance,
+      parameterFieldNumber: (channel as number) + 1, label,
+    }));
+    expect(labels(bus.tick(0))).toEqual(expected);
+    expect(labels(bus.tick(1000))).toEqual([]);
+    expect(labels(bus.tick(5000))).toEqual(expected);
+    expect(labels(bus.discover(130060, bank.src))).toEqual(expected);
+    expect(bus.discover(130060, 21)).toEqual([]);
+  });
+
+  it("announces edited labels once, without resending unchanged ones", () => {
+    const { config } = labelled();
+    const bus = new DeviceBus(config, () => true, 0);
+    const next = structuredClone(config);
+    next.devices.find(d => d.src === 21)!.label = "Start battery";
+    next.devices.find(d => d.role === "switch")!.channelLabels!.ch7 = "Bilge";
+    const sent = parse(bus.configure(next, 100));
+    expect(sent.map(m => m!.pgn).sort()).toEqual([126998, 130060, 130060]);
+    expect(sent.find(m => m!.pgn === 126998)!.fields.installationDescription1).toBe("Start battery");
+    expect(bus.configure(structuredClone(next), 200)).toEqual([]);
+    const cleared = structuredClone(next);
+    delete cleared.devices.find(d => d.src === 21)!.label;
+    expect(parse(bus.configure(cleared, 300))).toMatchObject([{ pgn: 126998, src: 21 }]);
+  });
+
+  it("accepts labels only where the device has them, as trimmed printable ASCII", () => {
+    const valid = labelled().config;
+    expect(() => validateConfig(valid)).not.toThrow();
+    const cases: Array<(c: ReturnType<typeof labelled>) => void> = [
+      ({ shunt }) => { shunt.label = ""; },
+      ({ shunt }) => { shunt.label = " House"; },
+      ({ shunt }) => { shunt.label = "x".repeat(71); },
+      ({ shunt }) => { shunt.label = "Café"; },
+      ({ shunt }) => { (shunt as Record<string, unknown>).channelLabels = { voltage: "House" }; },
+      ({ bank }) => { bank.channelLabels = { ch17: "Spare" }; },
+      ({ bank }) => { bank.channelLabels = { ch1: "x".repeat(33) }; },
+      ({ bank }) => { (bank as Record<string, unknown>).channelLabels = ["Cabin"]; },
+    ];
+    for (const change of cases) {
+      const setup = labelled();
+      change(setup);
+      expect(() => validateConfig(setup.config)).toThrow();
     }
   });
 });

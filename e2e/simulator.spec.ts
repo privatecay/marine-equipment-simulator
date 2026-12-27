@@ -78,7 +78,7 @@ test("instrument rows expand independently and devices are added from the librar
     await expect(page.locator(".channels")).toBeVisible();
     await noOverflow();
     await expect(page.locator(".channels dt")).toHaveText(
-      Array.from({ length: 14 }, (_, i) => `Channel ${i + 1}`));
+      Array.from({ length: 16 }, (_, i) => `Channel ${i + 1}`));
     await page.getByRole("button", { name: "Edit CZone Control 1, source 43" }).click();
     await expect(page.getByRole("combobox", { name: "Channel 4", exact: true })).toHaveValue("0");
     await page.locator("#cancel").click();
@@ -88,8 +88,8 @@ test("instrument rows expand independently and devices are added from the librar
     await expect(sensor).toHaveAttribute("aria-expanded", "true");
     await switches.click();
     await expect(page.locator(".channels")).toBeHidden();
-    await page.getByRole("button", { name: "Hyundai SeasAll S270, source 66", exact: true }).click();
-    await page.getByRole("button", { name: "Edit Hyundai SeasAll S270, source 66" }).click();
+    await page.getByRole("button", { name: "YDEG-04, source 66", exact: true }).click();
+    await page.getByRole("button", { name: "Edit YDEG-04, source 66" }).click();
     await expect(page.getByLabel("Engine speed (rpm)")).toHaveValue("2450");
     await page.locator("#cancel").click();
     await page.locator("#scenario").selectOption("bus-silent");
@@ -222,8 +222,8 @@ test("an explicitly configured simulator password still protects the UI and API"
   }
 });
 
-test("adds an S270 alongside an existing generic ECU with a separate engine instance", async ({ page }) => {
-  const directory = await mkdtemp(join(tmpdir(), "nmea-s270-"));
+test("adds a YDEG-04 engine gateway alongside an existing generic ECU with a separate engine instance", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "nmea-ydeg-"));
   const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
   try {
     const url = `http://127.0.0.1:${server.httpPort}`;
@@ -235,7 +235,7 @@ test("adds an S270 alongside an existing generic ECU with a separate engine inst
     expect(response.ok).toBe(true);
     await page.goto(url);
     await page.getByRole("link", { name: "Add from Library" }).click();
-    await page.getByRole("button", { name: "Add Hyundai SeasAll S270 to boat" }).click();
+    await page.getByRole("button", { name: "Add Yacht Devices YDEG-04 to boat" }).click();
     await expect(page.getByRole("dialog")).toContainText("PROTOCOLS=HYUNDAI · ENGINE_CAN_SPEED=500");
     await expect(page.getByLabel("Instance", { exact: true })).toHaveValue("1");
     await page.getByLabel("Fuel rate (L/h)").fill("19.8");
@@ -243,11 +243,76 @@ test("adds an S270 alongside an existing generic ECU with a separate engine inst
     await page.locator("#save").click();
     await expect(page.locator("#total")).toHaveText("2");
     await page.reload();
-    const card = page.getByRole("listitem").filter({ hasText: "Hyundai SeasAll S270" });
+    const card = page.getByRole("listitem").filter({ hasText: "YDEG-04" });
     await card.locator(".device-toggle").click();
-    await expect(card.locator(".readings")).toBeVisible();
-    await expect(card.locator("dd")).toHaveText(["2450", "19.8", "92", "14.2", "51"]);
+    await expect(card.locator(".pgn-groups")).toBeVisible();
+    await expect(card.locator(".readings dd")).toHaveText(["2450", "92", "14.2", "19.8", "51"]);
+    const dynamic = card.getByRole("region", { name: "PGN 127489 Engine Parameters, Dynamic" });
+    await expect(dynamic).toContainText("Instance 1 · Every 1000 ms");
+    await expect(dynamic.locator("dt")).toHaveText(["Oil temperature (°C)", "Battery voltage (V)", "Fuel rate (L/h)", "Engine load (%)"]);
     await expect(card).toContainText("HYUNDAI · 500 kbit/s");
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("installer and channel labels are saved, shown with their PGNs and sent on request", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "lab-labels-"));
+  const settings = { directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 };
+  let server = await startSimulator(settings);
+  try {
+    await page.goto(`http://127.0.0.1:${server.httpPort}`);
+    const shunt = page.getByRole("listitem").filter({ hasText: "SmartShunt 500A" }).filter({ hasText: "SRC 21" });
+    await shunt.locator(".device-toggle").click();
+    await expect(shunt.getByRole("region", { name: "PGN 127508 Battery Status" }).locator("dt"))
+      .toHaveText(["Voltage (V)", "Current (A)", "Temperature (°C)"]);
+    const identity = shunt.getByRole("region", { name: "Identity and labels" });
+    await expect(identity).toContainText("PGN 126998");
+    await expect(identity).toContainText("Installer labelNot set");
+    await shunt.getByRole("button", { name: /^Edit/ }).click();
+    await page.getByLabel("Installer label").fill("  House bank ");
+    await page.locator("#save").click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    await expect(identity).toContainText("Installer labelHouse bank");
+
+    const bank = page.getByRole("listitem").filter({ hasText: "CZone Control 1" });
+    await bank.locator(".device-toggle").click();
+    await bank.getByRole("button", { name: /^Edit/ }).click();
+    await expect(page.getByRole("heading", { name: "PGN 127501 · Binary Switch Bank Status" })).toBeVisible();
+    await page.getByLabel("Channel 2 label").fill("Anchor Light");
+    await page.getByLabel("Channel 7 label").fill("Bilge Pump");
+    await page.locator("#save").click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    await expect(bank.locator(".channels dt").nth(1)).toHaveText("Channel 2Anchor Light");
+    await expect(bank.getByRole("region", { name: "Identity and labels" })).toContainText("2 channels named");
+
+    await page.locator("#traffic").click();
+    const battery = page.locator("#recent tr").filter({ hasText: "Battery Status" }).first();
+    await expect(battery).toContainText("Voltage (V), Current (A), Temperature (°C)");
+    await expect(page.locator("#recent tr").filter({ hasText: "Binary Switch Bank Status" }).first())
+      .toContainText("Channels 1–16");
+    await page.locator("#network").getByRole("button", { name: "Close" }).click();
+
+    await page.goto("about:blank");
+    await server.close();
+    server = await startSimulator(settings);
+    const client = createConnection(server.tcpPort, settings.host);
+    let traffic = "";
+    client.on("data", bytes => { traffic += bytes; });
+    try {
+      await once(client, "connect");
+      client.write("18EA150E 16 F0 01\r\n18EA2B0E 0C FC 01\r\n");
+      await expect.poll(() => traffic).toMatch(/R 19F01615 /);
+      await expect.poll(() => traffic).toMatch(/R 19FC0C2B /);
+    } finally {
+      client.destroy();
+    }
+    const { config } = await (await fetch(`http://127.0.0.1:${server.httpPort}/api/state`)).json();
+    expect(config.devices).toContainEqual(expect.objectContaining({ src: 21, label: "House bank" }));
+    expect(config.devices).toContainEqual(expect.objectContaining({
+      role: "switch", channelLabels: { ch2: "Anchor Light", ch7: "Bilge Pump" },
+    }));
   } finally {
     await server.close();
     await rm(directory, { recursive: true, force: true });
@@ -288,7 +353,10 @@ test("Victron chargers allocate whole channel ranges alongside the two shunts", 
     const solar = page.getByRole("listitem").filter({ hasText: "SmartSolar MPPT 100/30" });
     await expect(solar).toContainText("Instances 2–3");
     await solar.locator(".device-toggle").click();
-    await expect(solar.locator(".readings")).toContainText("38.25");
+    const pv = solar.getByRole("region", { name: "PGN 127508 Battery Status" }).nth(1);
+    await expect(pv).toContainText("Instance 3");
+    await expect(pv).toContainText("38.25");
+    await expect(solar.getByRole("region", { name: "PGN 127506 DC Detailed Status" }).nth(1)).toContainText("DC type: Solar cell");
     await solar.getByRole("button", { name: /Duplicate/ }).click();
     await expect(page.getByLabel("First instance")).toHaveValue("9");
     await page.locator("#cancel").click();

@@ -148,6 +148,33 @@ export function encode127501(bankInstance: number, channels: Record<number, numb
   return payload(127501, fields);
 }
 
+/**
+ * Label (130060) naming one field of another PGN's data, e.g. indicator N of 127501 bank B is
+ * instance field 1 = B, parameter field N + 1. There is no secondary enumeration.
+ */
+export function encode130060Payload(opts: {
+  hardwareChannelId: number;
+  pgn: number;
+  instanceField: number;
+  instance: number;
+  parameterField: number;
+  label: string;
+}): number[] {
+  return payload(130060, {
+    hardwareChannelId: opts.hardwareChannelId,
+    pgn: opts.pgn,
+    dataSourceInstanceFieldNumber: opts.instanceField,
+    dataSourceInstanceValue: opts.instance,
+    parameterFieldNumber: opts.parameterField,
+    label: opts.label,
+  });
+}
+
+/** The installer's label for the device goes in Installation Description #1. */
+export function encode126998Payload(installationDescription1 = ""): number[] {
+  return payload(126998, { installationDescription1, installationDescription2: "", manufacturerInformation: "" });
+}
+
 /** Only the DC source type is known. Don't manufacture SOC or remaining capacity. */
 export function encode127506Payload(instance: number, dcType: number, sid: number): number[] {
   return payload(127506, { sid, instance, dcType });
