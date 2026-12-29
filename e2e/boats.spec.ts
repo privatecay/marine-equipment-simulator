@@ -129,6 +129,79 @@ test("rejects invalid actions and serializes competing boat and configuration wr
   expect((await state()).boats).toEqual(created.boats);
 });
 
+test("the simulator's boat dropdown switches boats and reaches every boat action", async ({ page }) => {
+  await start();
+  await page.goto(`http://${host}:${server!.httpPort}`);
+  const boat = page.getByLabel("Active boat");
+  const menu = page.getByRole("button", { name: "Manage boats" });
+  const manage = async (action: string) => {
+    await menu.click();
+    await page.getByRole("button", { name: action, exact: true }).click();
+  };
+  const noOverflow = async () => expect(await page.evaluate(() =>
+    document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.getByRole("navigation").getByRole("link")).toHaveText(["Simulator", "Library", "NMEA 2000"]);
+  await expect(boat.locator("option:checked")).toHaveText("My Boat");
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "Clone boat" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Delete boat" })).toHaveCount(0);
+  await noOverflow();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "Clone boat" })).toBeHidden();
+
+  await manage("New boat");
+  await page.getByLabel("Boat name").fill("Pelican");
+  await page.locator("#boat-save").click();
+  await expect(boat.locator("option:checked")).toHaveText("Pelican");
+  await expect(page.locator("#total")).toHaveText("0");
+  await page.getByRole("link", { name: "Add from Library" }).click();
+  await page.getByRole("button", { name: "Add Airmar DST810 to boat" }).click();
+  await expect(page.locator("#total")).toHaveText("1");
+  await page.getByRole("navigation").getByText("Simulator").click();
+
+  await manage("Clone boat");
+  await expect(page.locator("#name")).toHaveValue("Pelican copy");
+  await page.locator("#boat-save").click();
+  await expect(boat.locator("option:checked")).toHaveText("Pelican copy");
+  await expect(boat.locator("option")).toHaveText(["My Boat", "Pelican", "Pelican copy"]);
+  // An open instrument belongs to its boat, so switching boats returns to the list.
+  await page.getByRole("link", { name: "Airmar DST810, source 65", exact: true }).click();
+  const power = page.locator("#instrument").getByRole("switch");
+  await power.click();
+  await expect(power).not.toBeChecked();
+  await boat.selectOption({ label: "Pelican" });
+  await expect(page).toHaveURL(/#simulator$/);
+  await expect(page.locator("#devices")).toBeVisible();
+  await expect(page.getByRole("switch")).toBeChecked();
+  await noOverflow();
+
+  await manage("Rename boat");
+  await expect(page.locator("#name")).toHaveValue("Pelican");
+  await page.locator("#name").fill("Pelican II");
+  await page.locator("#boat-save").click();
+  await expect(boat.locator("option:checked")).toHaveText("Pelican II");
+
+  const downloaded = page.waitForEvent("download");
+  await manage("Export boat");
+  await manage("Import boat");
+  await page.locator("#boat-file").setInputFiles(await (await downloaded).path());
+  await expect(page.locator("#name")).toHaveValue("Pelican II");
+  await page.locator("#name").fill("Restored");
+  await page.locator("#boat-save").click();
+  await expect(boat.locator("option:checked")).toHaveText("Restored");
+  await expect(page.getByRole("switch")).toBeChecked();
+
+  await manage("Delete boat");
+  await expect(page.locator("#boat-info")).toContainText("Permanently remove Restored");
+  await page.locator("#boat-save").click();
+  await expect(boat.locator("option")).toHaveText(["My Boat", "Pelican II", "Pelican copy"]);
+  await page.reload();
+  await expect(boat.locator("option")).toHaveText(["My Boat", "Pelican II", "Pelican copy"]);
+  expect((await state()).boats.map((b: { name: string }) => b.name)).toEqual(["My Boat", "Pelican II", "Pelican copy"]);
+});
+
 test("clones start fresh and RAW switch commands follow the active boat across one TCP connection", async () => {
   const initial = await start();
   const battery = { ...initial.profiles.battery.template, periodMs: 60000 };

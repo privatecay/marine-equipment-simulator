@@ -61,26 +61,57 @@ test("shutdown does not wait for Chromium to use a preconnected HTTP socket", as
   expect(forced, "shutdown required closing the client first").toBe(false);
 });
 
-test("instrument rows expand independently and devices are added from the library", async ({ page }) => {
+test("the theme follows the system until light or dark is chosen, at desktop and phone widths", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "lab-theme-"));
+  const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  const choice = (name: string) => page.getByRole("button", { name: `${name} theme` });
+  try {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto(`http://127.0.0.1:${server.httpPort}`);
+    expect(await theme()).toBe("dark");
+    await expect(choice("System")).toHaveAttribute("aria-pressed", "true");
+    await choice("Light").click();
+    expect(await theme()).toBe("light");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.reload();
+    expect(await theme()).toBe("light");
+    await expect(choice("Light")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("navigation").getByRole("link")).toHaveText(["Simulator", "Library", "NMEA 2000"]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await choice("System").click();
+    expect(await theme()).toBe("dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect.poll(theme).toBe("light");
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("instruments open on their own page and library devices are added in one step", async ({ page }) => {
   const directory = await mkdtemp(join(tmpdir(), "equip-sim-"));
   const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
   const url = `http://127.0.0.1:${server.httpPort}`;
-  const nav = (name: string) => page.getByRole("navigation").getByText(name).click();
   const noOverflow = async () => expect(await page.evaluate(() =>
     document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   try {
     await page.goto(url);
-    const sensor = page.getByRole("button", { name: "Airmar DST810, source 65", exact: true });
-    const depth = page.locator("#devices .readings div").filter({ hasText: "Water depth (m)" }).locator("dd");
-    await expect(sensor).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("#devices .readings:visible")).toHaveCount(0);
+    const sensor = page.getByRole("link", { name: "Airmar DST810, source 65", exact: true });
+    const depth = page.locator("#instrument .readings div").filter({ hasText: "Water depth (m)" }).locator("dd");
+    await expect(page.locator(".readings:visible")).toHaveCount(0);
     await sensor.press("Enter");
-    await expect(depth).toBeVisible();
+    await expect(page).toHaveURL(/#device\/65$/);
+    await expect(page.getByRole("heading", { name: "Airmar DST810", level: 2 })).toBeFocused();
+    await expect(page.locator("#devices")).toBeHidden();
     await near(depth, [[4.8, 0.161]]);
-    await expect(page.getByRole("region", { name: "Instrument dashboard" })).toHaveCount(0);
-    const switches = page.getByRole("button", { name: "CZone Control 1, source 43", exact: true });
-    await switches.click();
-    await expect(depth).toBeVisible();
+    await noOverflow();
+    await page.goBack();
+    await expect(page.locator("#devices")).toBeVisible();
+    await expect(sensor).toBeFocused();
+    await expect(page.locator(".readings:visible")).toHaveCount(0);
+
+    await page.getByRole("link", { name: "CZone Control 1, source 43", exact: true }).click();
     await expect(page.locator(".channels")).toBeVisible();
     await noOverflow();
     await expect(page.locator(".channels dt")).toHaveText(
@@ -88,20 +119,26 @@ test("instrument rows expand independently and devices are added from the librar
     await page.getByRole("button", { name: "Edit CZone Control 1, source 43" }).click();
     await expect(page.getByRole("combobox", { name: "Channel 4", exact: true })).toHaveValue("0");
     await page.locator("#cancel").click();
-    await expect(page.locator("#scenario")).toHaveCount(0);
     await expect(page.locator("#overlay")).toContainText("Live readings fluctuate gently around the saved readings");
-    await expect(sensor).toHaveAttribute("aria-expanded", "true");
-    await switches.click();
+    await page.getByRole("link", { name: "Instruments", exact: true }).click();
+    await expect(page).toHaveURL(/#simulator$/);
     await expect(page.locator(".channels")).toBeHidden();
-    await page.getByRole("button", { name: "YDEG-04, source 66", exact: true }).click();
+
+    // Instrument routes work when opened directly and fall back when the device is gone.
+    await page.goto(`${url}/#device/66`);
     await page.getByRole("button", { name: "Edit YDEG-04, source 66" }).click();
     await expect(page.getByLabel("Engine speed (rpm)")).toHaveValue("2450");
     await page.locator("#cancel").click();
-    await nav("My boats");
-    await page.getByText("New boat", { exact: false }).first().click();
+    await page.goto(`${url}/#device/200`);
+    await expect(page.locator("#feedback")).toHaveText("That instrument is no longer on this boat");
+    await expect(page).toHaveURL(/#simulator$/);
+    await expect(page.locator("#devices")).toBeVisible();
+
+    await page.getByRole("button", { name: "Manage boats" }).click();
+    await page.getByRole("button", { name: "New boat" }).click();
     await page.getByLabel("Boat name").fill("Pelican");
     await page.locator("#boat-save").click();
-    await expect(page.locator("#boat-name")).toHaveText("Pelican");
+    await expect(page.getByLabel("Active boat").locator("option:checked")).toHaveText("Pelican");
     await expect(page.locator("#total")).toHaveText("0");
     await page.getByRole("link", { name: "Add from Library" }).click();
     await expect(page.locator("#destination")).toHaveText("Pelican");
@@ -128,45 +165,30 @@ test("instrument rows expand independently and devices are added from the librar
     await page.getByLabel("Function", { exact: true }).selectOption("Depth");
     await page.getByLabel("Search library").fill("128267");
     await expect(page.locator(".product")).toHaveCount(1);
-    await page.getByRole("button", { name: "Add Airmar DST810 to boat" }).click();
-    const editor = page.getByRole("dialog", { name: "Airmar DST810" });
-    await expect(editor).toBeVisible();
-    await expect(editor.getByLabel("Profile")).toHaveCount(0);
-    await editor.getByRole("button", { name: "Add to boat" }).click();
-    await expect(page.getByRole("dialog")).not.toBeVisible();
-    await expect(page.locator("#simulator")).toBeVisible();
-    await expect(page.locator("#total")).toHaveText("1");
-    await expect(sensor).toHaveAttribute("aria-expanded", "false");
-    await sensor.click();
-    await expect(depth).toBeVisible();
+    const add = page.getByRole("button", { name: "Add Airmar DST810 to boat" });
+    await add.click();
+    await expect(page.locator("#feedback")).toContainText("Added Airmar DST810 (source 65) to Pelican.");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.locator("#library")).toBeVisible();
+    await add.click();
+    await expect(page.locator("#feedback")).toContainText("Added Airmar DST810 (source 66) to Pelican.");
+    await expect(page.locator("#total")).toHaveText("2");
+    await noOverflow();
+    await page.getByRole("link", { name: "Configure Airmar DST810, source 66" }).click();
+    await expect(page).toHaveURL(/#device\/66$/);
     await near(depth, [[4.8, 0.161]]);
+    await page.getByRole("link", { name: "Instruments", exact: true }).click();
+    await page.getByRole("button", { name: "Remove Airmar DST810, source 66" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page).toHaveURL(/#simulator$/);
+    await expect(page.locator("#total")).toHaveText("1");
+    await expect(page.locator("#feedback")).toContainText("Removed Airmar DST810 (source 66)");
     await noOverflow();
-    await nav("My boats");
-    await page.getByRole("button", { name: "Clone" }).click();
-    await page.locator("#boat-save").click();
-    await expect(page.locator("#boat-name")).toHaveText("Pelican copy");
-    await page.getByRole("switch").click();
-    await expect(page.getByRole("switch")).not.toBeChecked();
-    await expect(sensor).toHaveAttribute("aria-expanded", "false");
-    await nav("My boats");
-    await noOverflow();
-    await page.locator(".boat").filter({ has: page.getByRole("heading", { name: "Pelican", exact: true }) })
-      .getByRole("button", { name: "Activate" }).click();
-    await expect(page.getByRole("switch")).toBeChecked();
-    await nav("My boats");
-    const downloaded = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Export" }).click();
-    await page.getByRole("button", { name: "Import" }).click();
-    await page.locator("#boat-file").setInputFiles(await (await downloaded).path());
-    await expect(page.locator("#name")).toHaveValue("Pelican");
-    await page.locator("#name").fill("Restored");
-    await page.locator("#boat-save").click();
-    await expect(page.locator("#boat-name")).toHaveText("Restored");
-    await expect(page.getByRole("switch")).toBeChecked();
+    await expect(sensor).toBeVisible();
     await page.reload();
     await sensor.click();
     await near(depth, [[4.8, 0.161]]);
-    await expect(page.locator("#boat-name")).toHaveText("Restored");
+    await expect(page.getByLabel("Active boat").locator("option:checked")).toHaveText("Pelican");
   } finally {
     await server.close();
     await rm(directory, { recursive: true, force: true });
@@ -239,15 +261,18 @@ test("adds a YDEG-04 engine gateway alongside an existing generic ECU with a sep
     await page.goto(url);
     await page.getByRole("link", { name: "Add from Library" }).click();
     await page.getByRole("button", { name: "Add Yacht Devices YDEG-04 to boat" }).click();
+    await expect(page.locator("#total")).toHaveText("2");
+    await page.locator("#feedback").getByRole("link", { name: /^Configure YDEG-04/ }).click();
+    await page.getByRole("button", { name: /^Edit YDEG-04/ }).click();
     await expect(page.getByRole("dialog")).toContainText("PROTOCOLS=HYUNDAI · ENGINE_CAN_SPEED=500");
     await expect(page.getByLabel("Instance", { exact: true })).toHaveValue("1");
     await page.getByLabel("Fuel rate (L/h)").fill("19.8");
     await page.getByLabel("Engine load (%)").fill("51");
     await page.locator("#save").click();
-    await expect(page.locator("#total")).toHaveText("2");
+    await expect(page.getByRole("dialog")).not.toBeVisible();
     await page.reload();
-    const card = page.getByRole("listitem").filter({ hasText: "YDEG-04" });
-    await card.locator(".device-toggle").click();
+    await expect(page).toHaveURL(/#device\/\d+$/);
+    const card = page.locator("#instrument");
     await expect(card.locator(".pgn-groups")).toBeVisible();
     await near(card.locator(".readings dd"), [[2450, 55], [92, 0.61], [14.2, 0.041], [19.8, 1.21], [51, 3.01]]);
     const dynamic = card.getByRole("region", { name: "PGN 127489 Engine Parameters, Dynamic" });
@@ -266,8 +291,8 @@ test("installer and channel labels are saved, shown with their PGNs and sent on 
   let server = await startSimulator(settings);
   try {
     await page.goto(`http://127.0.0.1:${server.httpPort}`);
-    const shunt = page.getByRole("listitem").filter({ hasText: "SmartShunt 500A" }).filter({ hasText: "SRC 21" });
-    await shunt.locator(".device-toggle").click();
+    await page.getByRole("link", { name: "SmartShunt 500A, source 21", exact: true }).click();
+    const shunt = page.locator("#instrument");
     await expect(shunt.getByRole("region", { name: "PGN 127508 Battery Status" }).locator("dt"))
       .toHaveText(["Voltage (V)", "Current (A)", "Temperature (°C)"]);
     const identity = shunt.getByRole("region", { name: "Identity and labels" });
@@ -279,8 +304,9 @@ test("installer and channel labels are saved, shown with their PGNs and sent on 
     await expect(page.getByRole("dialog")).not.toBeVisible();
     await expect(identity).toContainText("Installer labelHouse bank");
 
-    const bank = page.getByRole("listitem").filter({ hasText: "CZone Control 1" });
-    await bank.locator(".device-toggle").click();
+    await page.goBack();
+    await page.getByRole("link", { name: /^CZone Control 1, source/ }).click();
+    const bank = page.locator("#instrument");
     await bank.getByRole("button", { name: /^Edit/ }).click();
     await expect(page.getByRole("heading", { name: "PGN 127501 · Binary Switch Bank Status" })).toBeVisible();
     await page.getByLabel("Channel 2 label").fill("Anchor Light");
@@ -290,12 +316,25 @@ test("installer and channel labels are saved, shown with their PGNs and sent on 
     await expect(bank.locator(".channels dt").nth(1)).toHaveText("Channel 2Anchor Light");
     await expect(bank.getByRole("region", { name: "Identity and labels" })).toContainText("2 channels named");
 
-    await page.locator("#traffic").click();
-    const battery = page.locator("#recent tr").filter({ hasText: "Battery Status" }).first();
-    await expect(battery).toContainText("Voltage (V), Current (A), Temperature (°C)");
-    await expect(page.locator("#recent tr").filter({ hasText: "Binary Switch Bank Status" }).first())
-      .toContainText("Channels 1–16");
-    await page.locator("#network").getByRole("button", { name: "Close" }).click();
+    // The network view breaks each message into one row per field, named by its sender.
+    await page.getByRole("navigation").getByText("NMEA 2000").click();
+    await expect(page.locator("#network .network-panel")).toBeVisible();
+    const rows = page.locator("#network .network-rows tr");
+    await page.getByLabel("Filter messages").fill("src:21 field:voltage");
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText("Victron Energy");
+    await expect(rows).toContainText("House bank");
+    await expect(rows).toContainText("127508Battery Status");
+    await expect(rows.locator(".network-value")).toHaveText(/^1\d\.\d+ V$/);
+    await page.getByLabel("Filter messages").fill("");
+    await page.getByLabel("PGN filter").selectOption("127501");
+    await expect(rows.filter({ hasText: "Indicator16" })).toHaveCount(1);
+    await expect(rows.filter({ hasText: "Indicator17" })).toHaveCount(0);
+    await page.getByLabel("Show unavailable fields").check();
+    await expect(rows.filter({ hasText: "Indicator17" }).locator(".network-value")).toHaveText("Not available");
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await page.getByLabel("Filter messages").fill('pgn:130060 "anchor light"');
+    await expect(rows.filter({ hasText: "Label" }).locator(".network-value")).toHaveText("Anchor Light", { timeout: 8000 });
 
     await page.goto("about:blank");
     await server.close();
@@ -333,6 +372,8 @@ test("a STAR-Power is added, its channels named and switched, and reports over V
     await page.goto(`http://127.0.0.1:${server.httpPort}`);
     await page.getByRole("link", { name: "Add from Library" }).click();
     await page.getByRole("button", { name: "Add Safiery STAR-Power to boat" }).click();
+    await page.getByRole("link", { name: /^Configure STAR-Power/ }).click();
+    await page.getByRole("button", { name: /^Edit STAR-Power/ }).click();
     await expect(page.getByRole("dialog")).toContainText("No 127501 switch bank is sent");
     await expect(page.getByRole("combobox", { name: "Channel 1 (30 A)", exact: true }).locator("option")).toHaveText(["Off", "On"]);
     await page.getByRole("combobox", { name: "Channel 1 (30 A)", exact: true }).selectOption("1");
@@ -340,8 +381,7 @@ test("a STAR-Power is added, its channels named and switched, and reports over V
     await page.getByLabel("Channel 8 dimming (%)").fill("40");
     await page.locator("#save").click();
     await expect(page.getByRole("dialog")).not.toBeVisible();
-    const card = page.getByRole("listitem").filter({ hasText: "STAR-Power" });
-    await card.locator(".device-toggle").click();
+    const card = page.locator("#instrument");
     const registers = card.getByRole("region", { name: "PGN 61184 Proprietary, Addressed (Victron VREG)" });
     await expect(registers).toContainText("Every 5000 ms");
     await expect(registers.locator("dt").first()).toHaveText("Channel 1 (30 A)");
@@ -355,9 +395,30 @@ test("a STAR-Power is added, its channels named and switched, and reports over V
     client.write("1CEF4B0E 66 99 08 DF 01 FF 01 00\r\n");
     await expect.poll(() => traffic).toContain("R 1CEFFF4B 66 99 07 DF 01 09 00 00");
     await expect(registers.locator("dd").nth(1)).toHaveText("On");
-    await page.locator("#traffic").click();
-    await expect(page.locator("#recent tr").filter({ hasText: "Victron VREG" }).first())
-      .toContainText("Channels 1–12, dimming 7–12");
+    // The instrument's page lists what it sends and what is addressed to it, such as a client's command.
+    const own = page.locator(".instrument-traffic");
+    await expect(own.getByLabel("Source filter")).toHaveCount(0);
+    await expect(own.locator(".network-rows")).toContainText("Register Id");
+    await expect(own.locator(".network-rows")).not.toContainText("BEP Marine 2");
+    await own.getByRole("button", { name: "Message log" }).click();
+    await own.getByLabel("Filter messages").fill("src:14");
+    const addressed = own.locator(".network-rows tr.group-start").first();
+    await expect(addressed).toContainText("From TCP client");
+    await expect(addressed).toContainText("To 75");
+    // The NMEA 2000 page shows the whole network, with its own filters.
+    await page.getByRole("navigation").getByText("NMEA 2000").click();
+    await expect(page.locator(".instrument-traffic .network-panel")).toHaveCount(0);
+    const rows = page.locator("#network .network-rows");
+    await page.getByRole("button", { name: "Message log" }).click();
+    await page.getByLabel("Filter messages").fill("src:14 pgn:61184");
+    const command = rows.locator("tr.group-start").first();
+    await expect(command).toContainText("From TCP client");
+    await expect(command).toContainText("To 75");
+    await page.getByRole("button", { name: "Latest values" }).click();
+    await page.getByLabel("Filter messages").fill("");
+    await page.getByLabel("Source filter").selectOption("75");
+    await expect(rows).toContainText("Victron Energy");
+    await expect(rows).toContainText("Register Id");
   } finally {
     client.destroy();
     await server.close();
@@ -369,36 +430,47 @@ test("Victron chargers allocate whole channel ranges alongside the two shunts", 
   const directory = await mkdtemp(join(tmpdir(), "lab-chargers-"));
   const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
   try {
-    await page.goto(`http://127.0.0.1:${server.httpPort}`);
-    const choose = async (name: RegExp, instance: number) => {
-      await page.getByRole("link", { name: "Add from Library" }).click();
-      await page.getByRole("button", { name }).click();
-      await expect(page.getByLabel("First instance")).toHaveValue(String(instance));
+    await page.goto(`http://127.0.0.1:${server.httpPort}/#library`);
+    for (const model of ["SmartSolar MPPT 100/30", "Orion XS", "Smart IP43"]) {
+      await page.getByRole("button", { name: new RegExp(`^Add Victron Energy ${model}`) }).click();
+      await expect(page.locator("#feedback")).toContainText("Added");
+    }
+    await expect(page.locator("#total")).toHaveText("13");
+    await page.getByRole("navigation").getByText("Simulator").click();
+    const row = (model: string) => page.getByRole("listitem").filter({ hasText: model });
+    await expect(row("SmartSolar MPPT 100/30")).toContainText("Instances 2–3");
+    await expect(row("Orion XS")).toContainText("Instances 4–5");
+    await expect(row("Smart IP43")).toContainText("Instances 6–8");
+    const edit = async (model: string) => {
+      await row(model).getByRole("link").click();
+      await page.locator("#instrument").getByRole("button", { name: /^Edit/ }).click();
     };
-    const add = async () => {
+    const save = async () => {
       await page.locator("#save").click();
-      await expect(page.locator("#simulator")).toBeVisible();
+      await expect(page.getByRole("dialog")).not.toBeVisible();
+      await page.goBack();
     };
-    await choose(/Add Victron Energy SmartSolar MPPT 100\/30/, 2);
-    await page.getByLabel("PV input (V)").fill("38.25");
-    await add();
-    await choose(/Add Victron Energy Orion XS/, 4);
+    await edit("Orion XS");
+    await expect(page.getByLabel("First instance")).toHaveValue("4");
     await page.getByLabel("First instance").fill("3");
     await page.locator("#save").click();
     await expect(page.locator("#problem")).toContainText("unique");
     await page.getByLabel("First instance").fill("4");
-    await add();
-    await choose(/Add Victron Energy Smart IP43/, 6);
+    await save();
+    await edit("Smart IP43");
     await expect(page.getByLabel("First instance")).toHaveAttribute("max", "250");
     await page.getByLabel("Bank 1 (A)").fill("30");
     await page.locator("#save").click();
     await expect(page.locator("#problem")).toContainText("30 A");
     await page.getByLabel("Bank 1 (A)").fill("24");
-    await add();
+    await save();
+    await edit("SmartSolar MPPT 100/30");
+    await page.getByLabel("PV input (V)").fill("38.25");
+    await page.locator("#save").click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
     await page.reload();
-    const solar = page.getByRole("listitem").filter({ hasText: "SmartSolar MPPT 100/30" });
+    const solar = page.locator("#instrument");
     await expect(solar).toContainText("Instances 2–3");
-    await solar.locator(".device-toggle").click();
     const pv = solar.getByRole("region", { name: "PGN 127508 Battery Status" }).nth(1);
     await expect(pv).toContainText("Instance 3");
     await near(pv.locator("dd").first(), [[38.25, 0.041]]);
@@ -430,7 +502,7 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     await expect(page.locator("#clients")).toHaveText("1");
     await expect(page.locator("#total")).toHaveText("10");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await page.getByRole("button", { name: "Airmar DST810, source 65", exact: true }).click();
+    await page.getByRole("link", { name: "Airmar DST810, source 65", exact: true }).click();
     const depth = page.locator('dd[data-src="65"][data-field="depth"]');
     await expect(depth).toBeVisible();
     await expect(depth).toHaveText(/^\d/);
@@ -440,7 +512,8 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     await expect(page.getByLabel("Water depth (m)")).toHaveValue("4.8");
     await page.locator("#cancel").click();
     expect((await state()).config).toEqual(initial.config);
-    await page.getByRole("button", { name: "SmartShunt 500A, source 21", exact: true }).click();
+    await page.getByRole("link", { name: "Instruments", exact: true }).click();
+    await page.getByRole("link", { name: "SmartShunt 500A, source 21", exact: true }).click();
     await page.getByRole("button", { name: "Edit SmartShunt 500A, source 21" }).click();
     await page.getByLabel("Voltage (V)").fill("11.8");
     await page.getByRole("button", { name: "Save changes" }).click();
@@ -451,24 +524,33 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     expect(await page.evaluate(async body => (await fetch("/api/state", {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     })).status, initial)).toBe(409);
+    // The power switch works from the list without opening the instrument.
+    await page.goBack();
     await page.getByRole("switch", { name: /source 21$/ }).click();
+    await expect(page.getByRole("switch", { name: /source 21$/ })).not.toBeChecked();
+    await expect(page).toHaveURL(/#simulator$/);
+    await page.getByRole("link", { name: "SmartShunt 500A, source 21", exact: true }).click();
     await expect(page.getByRole("switch", { name: /source 21$/ })).not.toBeChecked();
     await page.getByRole("button", { name: /Duplicate .*source 21$/ }).click();
     await page.getByRole("button", { name: "Duplicate device", exact: true }).click();
     await expect(page.locator("#total")).toHaveText("11");
+    await expect(page).toHaveURL(/#device\/23$/);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.getByRole("button", { name: "SmartShunt 500A, source 23", exact: true }).click();
     await page.getByRole("button", { name: /Remove .*source 23$/ }).click();
-    await page.getByRole("button", { name: "Remove device", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.locator("#total")).toHaveText("10");
+    await expect(page).toHaveURL(/#simulator$/);
     await page.getByRole("link", { name: "Add from Library" }).click();
     await page.getByRole("button", { name: "Add Airmar DST810 to boat" }).click();
+    await expect(page.locator("#total")).toHaveText("11");
+    await page.getByRole("link", { name: "Configure Airmar DST810, source 71" }).click();
+    await expect(page.getByRole("switch", { name: "Power Airmar DST810, source 71" })).toBeChecked();
+    await page.getByRole("button", { name: "Edit Airmar DST810, source 71" }).click();
     await page.getByLabel("Water depth (m)").fill("12.34");
     await page.getByLabel("Water temperature (°C)").fill("18.5");
     await page.getByLabel("Speed through water (kn)").fill("5.6");
     await page.locator("#save").click();
-    await expect(page.locator("#total")).toHaveText("11");
-    await expect(page.getByRole("switch", { name: "Power Airmar DST810, source 71" })).toBeChecked();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
     await page.goto("about:blank");
     await server.close();
     server = await startSimulator(settings);

@@ -67,25 +67,43 @@ on readings or controls. Bonjour metadata is not authentication.
 
 ## Build a boat
 
-1. **My boats** → **Clone** starts with a copy of the active boat. **New boat**
-   starts empty. Both activate the new boat immediately, including for other
-   users and TCP clients connected to the same simulator.
+1. The boat menu at the top of **Simulator** shows the active boat. Choose
+   another saved boat there to switch to it. **Manage** → **Clone boat** starts
+   with a copy of the active boat, and **New boat** starts empty. Switching,
+   cloning and creating all take effect immediately, including for other users
+   and TCP clients connected to the same simulator. **Manage** also renames or
+   deletes the active boat.
 2. In **Simulator**, choose **Add from Library**. The library also lists
    **Catalog only** equipment for reference. Open **Specifications** to browse
    its details, or select **Simulatable only** to hide it. Filter by manufacturer or
-   function, or search for a model or PGN. Choose **Add to boat** on a model
-   to review its readings, power, timing and identity. Confirm **Add to boat**
-   to return to the simulator. Each copy gets its own identity and settings.
-3. Expand an instrument row to see readings, edit, duplicate or remove it.
-   Readings are grouped under the PGN that carries them, with its instance and
-   rate. **Identity and labels** lists the PGNs a client must request: address
-   claim (60928), product information (126996), configuration information
-   (126998) and, for switch banks, channel labels (130060).
-   Power switches work with the rows closed. Like a live bus, measurements
-   fluctuate gently around the saved readings, and the rows show what is being
-   sent; switches and settings stay exactly as set. Use the pulse button to see
-   recent network traffic, including what each PGN carries.
-4. **Edit** sets labels. Every device has an optional **Installer label**,
+   function, or search for a model or PGN. **Add to boat** adds the model right
+   away with its default readings, and you stay in the library to add more.
+   Each copy gets its own source address, instance, serial and unique number.
+   Choose **Configure** in the confirmation to open the new instrument.
+3. Select an instrument in the list to open its page. Readings are grouped
+   under the PGN that carries them, with its instance and rate. **Identity and
+   labels** lists the PGNs a client must request: address claim (60928),
+   product information (126996), configuration information (126998) and, for
+   switch banks, channel labels (130060). **Instruments** or the browser's back
+   button returns to the list, where the power switches also work.
+   Like a live bus, measurements fluctuate gently around the saved readings,
+   and the page shows what is being sent; switches and settings stay exactly
+   as set. **NMEA 2000** in the sidebar decodes everything on the network,
+   including commands written by TCP clients. Each message is broken into one
+   row per field, under its source address, manufacturer, model, installer
+   label and PGN. **Latest values** shows the most recent message of each kind
+   with its repeat interval; **Message log** shows them in order. Type words to
+   match anything, or narrow with `src:`, `pgn:`, `mfg:`, `model:`, `name:` and
+   `field:` (commas mean either, as in `src:65,66`). You can also select a
+   source, manufacturer, PGN or field name in the table to filter by it.
+   Unavailable (NA) fields are hidden unless you ask for them. Each
+   instrument's page has the same table under **Network messages**, limited
+   to what that source sends and what is addressed to it, such as a client's
+   switch command.
+4. On an instrument's page, **Edit** changes its readings, power, timing,
+   identity and labels. **Duplicate** adds a copy and opens it. **Remove**,
+   here or on its row in the instrument list, takes it off the boat straight
+   away, without asking first. Every device has an optional **Installer label**,
    sent as 126998 Installation Description #1 when requested and whenever it
    changes. Switch banks also take a label per channel, sent as a 130060
    Label for that indicator of the bank's 127501 every 5 s, on request and when
@@ -97,9 +115,9 @@ on readings or controls. Bonjour metadata is not authentication.
    numbered; the simulator does not assume what is wired to them unless you
    label them. Each boat saves its own settings, not the momentary
    fluctuations. Boats saved with a scenario load without it.
-6. **My boats** → **Export** downloads just the active boat as versioned JSON.
-   Review model names and serial numbers before sharing. **Import** saves a new
-   boat; enter a different name if the original already exists.
+6. **Manage** → **Export boat** downloads just the active boat as versioned JSON.
+   Review model names and serial numbers before sharing. **Import boat** saves a
+   new boat; enter a different name if the original already exists.
 
 All boats are stored on the simulator host in `apps/simulator/data/devices.json`
 by default, or in `SIM_DATA_DIR`. Existing single configurations appear as

@@ -1,6 +1,7 @@
 const byId = (id) => document.getElementById(id);
 const rack = byId("devices");
-const expanded = new Set();
+const page = byId("instrument-page");
+const boatMenu = byId("boat-menu");
 const editor = byId("editor");
 const form = byId("form");
 const fields = byId("fields");
@@ -13,12 +14,12 @@ let state;
 let draft;
 let polling;
 let saving = false;
-let paused = false;
 let feedbackTimer;
 let library;
 let libraryRevision;
 let libraryRequest = 0;
 let boatDraft;
+let shownSrc;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -90,10 +91,13 @@ function message(id, text = "") {
   box.textContent = text;
 }
 
-function feedback(text) {
+// A link gives the toast longer to stay up and lets it take clicks.
+function feedback(text, link) {
   clearTimeout(feedbackTimer);
-  byId("feedback").textContent = text;
-  feedbackTimer = setTimeout(() => { byId("feedback").textContent = ""; }, 2800);
+  const box = byId("feedback");
+  box.replaceChildren(text);
+  if (link) box.append(" ", link);
+  feedbackTimer = setTimeout(() => box.replaceChildren(), link ? 6000 : 2800);
 }
 
 function roleName(role) {
@@ -198,37 +202,56 @@ function identityValue(device, key) {
   return String(device[key]);
 }
 
-function deviceRow(device, index) {
-  const { role, modelId, src, instance, online, periodMs, values } = device;
-  const row = element("li", undefined, online ? "device" : "device offline");
-  const head = element("div", undefined, "device-head");
-  const details = element("div", undefined, "device-details");
-  details.id = `details-${src}`;
-  details.hidden = !expanded.has(src);
+function action(device, index, key, label, className) {
+  const button = element(key === "open" ? "a" : "button", label, className);
+  if (key === "open") button.href = `#device/${device.src}`;
+  else button.type = "button";
+  button.dataset.action = key;
+  button.dataset.index = index;
+  const verb = key === "power" ? "Power" : label;
+  button.setAttribute("aria-label", `${verb ? `${verb} ` : ""}${device.modelId}, source ${device.src}`);
+  return button;
+}
 
-  function action(key, label, className) {
-    const button = element("button", label, className);
-    button.type = "button";
-    button.dataset.action = key;
-    button.dataset.index = index;
-    const verb = key === "power" ? "Power" : label;
-    button.setAttribute("aria-label", `${verb ? `${verb} ` : ""}${modelId}, source ${src}`);
-    return button;
-  }
-
-  const heading = element("h3");
-  const toggle = action("toggle", "", "device-toggle");
-  toggle.setAttribute("aria-expanded", String(!details.hidden));
-  toggle.setAttribute("aria-controls", details.id);
-  const count = instanceCount(role);
-  const instances = count === 1 ? `Instance ${instance}` : `Instances ${instance}–${instance + count - 1}`;
-  toggle.append(illustration(role === "environment" ? "multisensor" : role),
-    element("span", modelId, "device-name"), element("span", `SRC ${src} · ${instances}`, "device-meta"));
-  heading.append(toggle);
-  const power = action("power", online ? "Online" : "Offline", "power");
+function powerSwitch(device, index) {
+  const power = action(device, index, "power", device.online ? "Online" : "Offline", "power");
   power.setAttribute("role", "switch");
-  power.setAttribute("aria-checked", String(online));
-  head.append(heading, power);
+  power.setAttribute("aria-checked", String(device.online));
+  return power;
+}
+
+function deviceMeta({ role, src, instance }) {
+  const count = instanceCount(role);
+  return `SRC ${src} · ${count === 1 ? `Instance ${instance}` : `Instances ${instance}–${instance + count - 1}`}`;
+}
+
+function artwork(role) {
+  return illustration(role === "environment" ? "multisensor" : role);
+}
+
+function deviceRow(device, index) {
+  const row = element("li", undefined, device.online ? "device" : "device offline");
+  const head = element("div", undefined, "device-head");
+  const heading = element("h3");
+  const link = action(device, index, "open", "", "device-link");
+  link.append(artwork(device.role), element("span", device.modelId, "device-name"), element("span", deviceMeta(device), "device-meta"));
+  heading.append(link);
+  head.append(heading, powerSwitch(device, index), action(device, index, "remove", "Remove", "ghost danger"));
+  row.append(head);
+  return row;
+}
+
+// The instrument's own page: everything it sends, grouped by PGN, and what can be changed.
+function devicePage(device, index) {
+  const { role, modelId, src, online, periodMs, values } = device;
+  const card = element("article", undefined, online ? "panel device-page" : "panel device-page offline");
+  const head = element("div", undefined, "device-head");
+  const title = element("div", undefined, "device-title");
+  const heading = element("h2", modelId);
+  heading.id = "instrument-title";
+  heading.tabIndex = -1;
+  title.append(element("p", roleName(role), "eyebrow"), heading, element("p", deviceMeta(device), "device-meta"));
+  head.append(artwork(role), title, powerSwitch(device, index));
 
   const live = online && role !== "switch";
   const groups = element("div", undefined, "pgn-groups");
@@ -287,42 +310,44 @@ function deviceRow(device, index) {
   groups.append(identity);
   const foot = element("div", undefined, "device-foot");
   const actions = element("div", undefined, "actions");
-  actions.append(action("edit", "Edit"), action("duplicate", "Duplicate"), action("remove", "Remove", "danger"));
+  actions.append(...[["edit", "Edit"], ["duplicate", "Duplicate"], ["remove", "Remove", "danger"]]
+    .map(([key, label, className]) => action(device, index, key, label, className)));
   const can = state.profiles[role].engineCan;
   const info = [roleName(role), `Every ${periodMs} ms`];
   if (can) info.push(can.PROTOCOLS, `${can.ENGINE_CAN_SPEED} kbit/s`);
   foot.append(element("span", info.join(" · "), "rate"), actions);
-  details.append(groups, foot);
-  row.append(head, details);
-  return row;
+  card.append(head, groups, foot);
+  return card;
+}
+
+// "#device/65" opens that instrument within the simulator tab.
+function route() {
+  const match = /^#device\/(\d+)$/.exec(location.hash);
+  if (match) return { page: "#simulator", src: Number(match[1]) };
+  return { page: ["#library", "#network"].includes(location.hash) ? location.hash : "#simulator" };
+}
+
+// A route to an instrument that isn't on the active boat falls back to the list.
+function renderInstrument() {
+  const { src } = route();
+  const index = src === undefined || !state ? -1 : state.config.devices.findIndex(d => d.src === src);
+  if (state && src !== undefined && index < 0) {
+    history.replaceState(null, "", "#simulator");
+    if (!saving) feedback("That instrument is no longer on this boat");
+    return showPage();
+  }
+  byId("rack").hidden = src !== undefined;
+  byId("instrument").hidden = src === undefined;
+  if (index >= 0) page.replaceChildren(devicePage(state.config.devices[index], index));
+  else if (state) page.replaceChildren();
 }
 
 function renderLiveReadings() {
-  for (const cell of rack.querySelectorAll("dd[data-field]")) {
+  for (const cell of page.querySelectorAll("dd[data-field]")) {
     const { src, field } = cell.dataset;
     const value = String(state.liveReadings[src]?.[field] ?? "—");
     if (cell.textContent !== value) cell.textContent = value;
   }
-}
-
-function renderTraffic(recent) {
-  if (paused || !byId("network").open) return;
-  byId("quiet").hidden = recent.length > 0;
-  byId("recent").replaceChildren(...recent.map(({ time, src, pgn }) => {
-    const row = element("tr");
-    const timestamp = element("td", time.includes("T") ? time.slice(11, 23) : time);
-    timestamp.title = time;
-    const device = state.config.devices.find(d => d.src === src);
-    const source = element("td", src);
-    if (device) source.title = device.modelId;
-    const number = element("td", pgn);
-    const name = state.pgnNames[pgn];
-    if (name) number.append(element("span", name, "pgn-name"));
-    const use = device && pgnUses(device).find(u => u.pgn === pgn);
-    const carries = use ? describeFields(device.role, use.fields) || use.note || "" : "";
-    row.append(timestamp, source, number, element("td", carries, "carries"));
-    return row;
-  }));
 }
 
 function restoreFocus(previous) {
@@ -331,9 +356,12 @@ function restoreFocus(previous) {
     previous.focus({ preventScroll: true });
   } else if (previous.dataset.action) {
     const { index, action } = previous.dataset;
-    const target = rack.children[Math.min(Number(index), rack.children.length - 1)];
-    const match = target?.querySelector(`[data-action="${action}"]`);
-    (match?.closest("[hidden]") ? target.querySelector(".device-toggle") : match ?? byId("add")).focus({ preventScroll: true });
+    const list = byId("instrument").hidden;
+    const target = list ? rack.children[Math.min(Number(index), rack.children.length - 1)] : page;
+    const match = target?.querySelector(`[data-action="${action}"]`) ?? target?.querySelector(".device-link");
+    (match ?? byId("add")).focus({ preventScroll: true });
+  } else if (previous.id === "instrument-title") {
+    byId("instrument-title")?.focus({ preventScroll: true });
   }
 }
 
@@ -348,30 +376,23 @@ function render(next) {
   connection(true);
   byId("clients").textContent = next.clients;
   if (state && state.activeBoat !== next.activeBoat) {
-    expanded.clear();
-    paused = false;
-    byId("pause").textContent = "Pause";
-    byId("pause").setAttribute("aria-pressed", "false");
+    // Source addresses repeat across boats, so an open instrument belongs to the old boat.
+    if (route().src !== undefined) history.replaceState(null, "", "#simulator");
     if (!saving) feedback("Active boat changed on another client");
   }
-  renderTraffic(next.recent);
 
   const firstLoad = !state;
   const catalogChanged = next.catalog.revision !== state?.catalog.revision;
   const changed = next.revision !== state?.revision || catalogChanged;
   if (catalogChanged || next.catalog.checkedAt !== state?.catalog.checkedAt) showCatalogStatus(next.catalog);
   state = next;
+  renderBoats();
   if (library && catalogChanged && libraryRevision !== state.catalog.revision) void loadLibrary();
   if (!changed) return renderLiveReadings();
   if (firstLoad && library) renderLibrary();
 
   const { devices } = state.config;
-  for (const src of expanded) {
-    if (!devices.some(device => device.src === src)) expanded.delete(src);
-  }
-  const active = state.boats.find(boat => boat.id === state.activeBoat);
-  byId("boat-name").textContent = byId("destination").textContent = active.name;
-  renderBoats();
+  byId("destination").textContent = boatName();
   byId("online").textContent = devices.filter((d) => d.online).length;
   byId("total").textContent = devices.length;
   byId("revision").textContent = `Revision ${state.revision}`;
@@ -383,8 +404,9 @@ function render(next) {
 
   const focus = document.activeElement;
   rack.replaceChildren(...devices.map(deviceRow));
+  renderInstrument();
   renderLiveReadings();
-  if (focus.dataset.action) restoreFocus(focus);
+  if (focus.dataset.action || focus.id === "instrument-title") restoreFocus(focus);
 }
 
 // Only one request owns the UI at a time. An old GET must never undo a PUT.
@@ -443,24 +465,49 @@ async function save(config, success, boat) {
       }
       throw new Error(next.error || `Cannot save (HTTP ${response.status}).`);
     }
-    const added = draft?.mode === "add";
-    if (draft?.mode === "edit" && expanded.delete(draft.original.src)) expanded.add(draft.savedSrc);
+    const { mode, original, savedSrc } = draft ?? {};
+    if (mode === "edit" && route().src === original.src) history.replaceState(null, "", `#device/${savedSrc}`);
     if (editor.open) closeEditor();
     if (boatEditor.open) boatEditor.close();
     render(next);
-    if (added || (boat && boat.action !== "rename" && boat.action !== "delete")) location.hash = "simulator";
-    feedback(success);
+    if (mode === "duplicate") location.hash = `device/${savedSrc}`;
+    if (success) feedback(success);
+    return true;
   } catch (error) {
-    message(editor.open ? "problem" : boatEditor.open ? "boat-error" : "notice", request.signal.aborted
+    const box = editor.open ? "problem" : boatEditor.open ? "boat-error" : "notice";
+    message(box, request.signal.aborted
       ? "No save confirmation. Check the connection and review the latest settings."
       : error.message);
+    if (box === "notice") byId("notice").scrollIntoView({ block: "nearest" });
     refresh = true;
+    return false;
   } finally {
     clearTimeout(timeout);
     busy(false);
     restoreFocus(refresh ? focus : opener);
     if (refresh) poll();
   }
+}
+
+function boatName() {
+  return state.boats.find(boat => boat.id === state.activeBoat).name;
+}
+
+// Library models go straight onto the boat with their template defaults; configure them on their page.
+async function quickAdd(item) {
+  if (saving) return;
+  let device;
+  try {
+    device = allocate(state.profiles[item.profile].template);
+  } catch (error) {
+    return feedback(`Couldn’t add ${item.model}: ${error.message}`);
+  }
+  const boat = boatName();
+  if (!await save({ ...state.config, devices: [...state.config.devices, device] })) return;
+  const link = element("a", "Configure");
+  link.href = `#device/${device.src}`;
+  link.setAttribute("aria-label", `Configure ${device.modelId}, source ${device.src}`);
+  feedback(`Added ${device.modelId} (source ${device.src}) to ${boat}.`, link);
 }
 
 // Start at the template's preferred address, wrapping at each protocol limit.
@@ -575,10 +622,6 @@ function showFields(template) {
   draft.dirty = false;
   fields.scrollTop = 0;
   byId("save").disabled = false;
-  if (draft.mode === "remove") {
-    fields.append(element("p", `Remove ${template.modelId} (source ${template.src}) and its readings from the network?`));
-    return;
-  }
   try {
     draft.device = draft.mode === "edit" ? template : allocate(template);
   } catch (error) {
@@ -652,18 +695,14 @@ function showFields(template) {
 }
 
 function openEditor(mode, original) {
-  const titles = { edit: "Save changes", add: "Add to boat", duplicate: "Duplicate device", remove: "Remove device" };
+  const titles = { edit: "Save changes", duplicate: "Duplicate device" };
   draft = { mode, original, title: titles[mode], opener: document.activeElement, boat: state.activeBoat };
   message("notice");
-  byId("kind").textContent = mode === "add" ? `Adding to ${byId("boat-name").textContent}`
-    : `${roleName(original.role)} · Source ${original.src}`;
-  byId("editor-title").textContent = mode === "add" ? original.modelId
-    : mode === "edit" ? `Edit ${original.modelId}` : titles[mode];
+  byId("kind").textContent = `${roleName(original.role)} · Source ${original.src}`;
+  byId("editor-title").textContent = mode === "edit" ? `Edit ${original.modelId}` : titles[mode];
   byId("save").textContent = titles[mode];
-  byId("save").classList.toggle("danger", mode === "remove");
   showFields(original);
   editor.showModal();
-  if (mode === "remove") byId("cancel").focus();
 }
 
 function closeEditor() {
@@ -712,7 +751,7 @@ form.addEventListener("submit", (event) => {
   const devices = [...state.config.devices];
   let index = devices.length;
   // Preserve unrelated edits received by polling, but never replace a changed device.
-  if (mode === "edit" || mode === "remove") {
+  if (mode === "edit") {
     const snapshot = JSON.stringify(original);
     index = devices.findIndex((device) => JSON.stringify(device) === snapshot);
     if (index < 0) {
@@ -720,10 +759,6 @@ form.addEventListener("submit", (event) => {
       return;
     }
     devices.splice(index, 1);
-    if (mode === "remove") {
-      save({ ...state.config, devices }, "Device removed");
-      return;
-    }
   }
   try {
     const device = readDevice();
@@ -733,7 +768,7 @@ form.addEventListener("submit", (event) => {
     if (duplicate) throw new Error("Source address, manufacturer + unique number, and instance within this device type must each be unique.");
     devices.splice(index, 0, device);
     draft.savedSrc = device.src;
-    save({ ...state.config, devices }, mode === "edit" ? "Changes saved" : "Device added");
+    save({ ...state.config, devices }, mode === "edit" ? "Changes saved" : "Device duplicated");
   } catch (error) {
     message("problem", error.message);
   }
@@ -745,25 +780,24 @@ editor.addEventListener("cancel", (event) => {
   discard();
 });
 fields.addEventListener("input", () => { draft.dirty = true; });
-rack.addEventListener("click", (event) => {
+function deviceAction(event) {
   const button = event.target.closest("button");
   if (!button || saving) return;
   const { action, index } = button.dataset;
   const device = state.config.devices[index];
-  if (action === "toggle") {
-    const details = byId(button.getAttribute("aria-controls"));
-    details.hidden = !details.hidden;
-    button.setAttribute("aria-expanded", String(!details.hidden));
-    if (details.hidden) expanded.delete(device.src);
-    else expanded.add(device.src);
-  } else if (action === "power") {
+  if (action === "power") {
     const devices = [...state.config.devices];
     devices[index] = { ...device, online: !device.online };
     save({ ...state.config, devices }, device.online ? "Device powered off" : "Device powered on");
+  } else if (action === "remove") {
+    const devices = state.config.devices.filter((_, i) => i !== Number(index));
+    save({ ...state.config, devices }, `Removed ${device.modelId} (source ${device.src})`);
   } else {
     openEditor(action, device);
   }
-});
+}
+rack.addEventListener("click", deviceAction);
+page.addEventListener("click", deviceAction);
 byId("open-about").addEventListener("click", async () => {
   byId("about").showModal();
   const installed = byId("installed");
@@ -802,16 +836,6 @@ byId("check-updates").addEventListener("click", async () => {
     button.disabled = false;
   }
 });
-byId("traffic").addEventListener("click", () => {
-  byId("network").showModal();
-  if (state) renderTraffic(state.recent);
-});
-byId("pause").addEventListener("click", (event) => {
-  paused = !paused;
-  event.currentTarget.textContent = paused ? "Resume" : "Pause";
-  event.currentTarget.setAttribute("aria-pressed", String(paused));
-  if (state) renderTraffic(state.recent);
-});
 window.addEventListener("beforeunload", (event) => {
   if (!draft?.dirty && !saving) return;
   event.preventDefault();
@@ -819,15 +843,27 @@ window.addEventListener("beforeunload", (event) => {
 });
 
 function showPage() {
-  const page = ["#library", "#boats"].includes(location.hash) ? location.hash : "#simulator";
+  const { page: current, src } = route();
   for (const link of document.querySelectorAll("nav a")) {
-    const selected = page === link.hash;
+    const selected = current === link.hash;
     byId(link.hash.slice(1)).hidden = !selected;
     if (selected) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  if (page === "#library" && !library) loadLibrary();
+  if (current === "#library" && !library) loadLibrary();
+  networkPage.show(current === "#network");
+  instrumentTraffic.show(src !== undefined, src);
+  pollNetwork();
+  showBoatMenu(false);
+  renderInstrument();
+  if (route().src !== src) return;
+  // Returning from an instrument puts focus, and the view, back on its row.
+  const row = src === undefined && shownSrc !== undefined && current === "#simulator"
+    && rack.querySelector(`a[href="#device/${shownSrc}"]`);
+  shownSrc = src;
+  if (row) return row.focus();
   window.scrollTo(0, 0);
+  if (src !== undefined) byId("instrument-title")?.focus({ preventScroll: true });
 }
 
 function showCatalogStatus(status) {
@@ -959,7 +995,7 @@ function renderLibrary() {
       const add = element("button", "＋ Add to boat", "install");
       add.setAttribute("aria-label", `Add ${item.make} ${item.model} to boat`);
       add.disabled = !state?.profiles[item.profile];
-      add.addEventListener("click", () => openEditor("add", state.profiles[item.profile].template));
+      add.addEventListener("click", () => quickAdd(item));
       actions.append(add);
     } else {
       card.append(element("p", "Catalog only", "pgns"));
@@ -977,39 +1013,44 @@ const boatActions = {
   create: "New boat", clone: "Clone boat", rename: "Rename boat", import: "Import boat", delete: "Delete boat",
 };
 
+// Rebuilding the options would close a picker that's open, so only do it when the boats change.
 function renderBoats() {
-  const cards = state.boats.map(({ name, id }) => {
-    const active = id === state.activeBoat;
-    const card = element("article", undefined, active ? "panel boat active" : "panel boat");
-    const title = element("div");
-    const count = state.config.devices.length;
-    title.append(element("h3", name), element("p", active
-      ? `Active · ${count} instrument${count === 1 ? "" : "s"}`
-      : "Saved", "hint"));
-    const actions = element("div", undefined, "actions");
-    if (active) actions.append(Object.assign(element("a", "View boat", "button primary"), { href: "#simulator" }));
-    for (const action of active ? ["clone", "rename", "export", "delete"] : ["activate"]) {
-      if (action === "delete" && state.boats.length === 1) continue;
-      const button = element("button", action[0].toUpperCase() + action.slice(1), action === "delete" ? "danger" : "");
-      button.dataset.boat = action;
-      button.dataset.id = id;
-      actions.append(button);
-    }
-    card.append(title, actions);
-    return card;
-  });
-  byId("fleet").replaceChildren(...cards);
+  const select = byId("boat");
+  const boats = state.boats.map(({ id, name }) => [id, name]);
+  if (JSON.stringify(boats) !== JSON.stringify([...select.options].map(option => [option.value, option.textContent]))) {
+    options(select, boats);
+  }
+  select.value = state.activeBoat;
+  boatMenu.querySelector('[data-boat="delete"]').hidden = state.boats.length === 1;
 }
 
-byId("boats").addEventListener("click", event => {
+function showBoatMenu(open) {
+  boatMenu.hidden = !open;
+  byId("boat-actions").setAttribute("aria-expanded", String(open));
+}
+
+byId("boat").addEventListener("change", event => {
+  if (!state || saving) return;
+  save(undefined, "Boat activated", { action: "activate", id: event.target.value });
+});
+byId("boat-actions").addEventListener("click", () => showBoatMenu(boatMenu.hidden));
+document.addEventListener("click", event => {
+  if (!boatMenu.hidden && !event.target.closest(".boat-picker")) showBoatMenu(false);
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || boatMenu.hidden) return;
+  showBoatMenu(false);
+  byId("boat-actions").focus();
+});
+
+boatMenu.addEventListener("click", event => {
   const button = event.target.closest("[data-boat]");
   if (!button || !state || saving) return;
-  const { boat: action, id } = button.dataset;
-  const { name } = state.boats.find(b => b.id === state.activeBoat);
-  if (action === "activate") {
-    save(undefined, "Boat activated", { action, id });
-    return;
-  }
+  const action = button.dataset.boat;
+  const name = boatName();
+  // The dialog returns focus to whatever opened it, and the menu is about to close.
+  showBoatMenu(false);
+  byId("boat-actions").focus();
   if (action === "export") {
     const blob = new Blob([JSON.stringify({ version: 1, name, config: state.config }, null, 2)], { type: "application/json" });
     const download = element("a");
@@ -1069,8 +1110,371 @@ boatForm.addEventListener("submit", event => {
   save(undefined, action === "delete" ? "Boat deleted" : "Boat saved", { action, name, config });
 });
 
+// Decoded network traffic: one row per field, by who sent it and what it carries. The NMEA 2000 page
+// shows everything; an instrument's page shows what it sends and what is addressed to it.
+const network = { generation: undefined, seq: 0, log: [], latest: [], devices: new Map(), clients: 0, busy: false };
+const NETWORK_LOG_LIMIT = 1000;
+const NETWORK_RENDER_LIMIT = 150;
+const filterKeys = {
+  src: "src", source: "src", pgn: "pgn", mfg: "manufacturer", make: "manufacturer", manufacturer: "manufacturer",
+  model: "model", name: "name", field: "field", value: "value",
+};
+const conversions = {
+  K: value => `${(value - 273.15).toFixed(2)} °C`,
+  rad: value => `${(value * 180 / Math.PI).toFixed(1)}°`,
+  "m/s": value => `${(value * 3600 / 1852).toFixed(2)} kn`,
+};
+
+async function pollNetwork() {
+  const { page: current, src } = route();
+  if ((current !== "#network" && src === undefined) || network.busy) return;
+  network.busy = true;
+  try {
+    const response = await fetch(`/api/network?since=${network.seq}`, { cache: "no-store" });
+    // The page is served from disk, so it can be newer than a simulator started before an update.
+    if (response.status === 404) throw new Error("Restart the simulator to decode network traffic. This page is newer than the running server.");
+    if (!response.ok) throw new Error();
+    const next = await response.json();
+    // Another boat reuses source addresses, so its traffic starts a fresh log.
+    if (next.generation !== network.generation) network.log = [];
+    network.generation = next.generation;
+    network.log = [...network.log, ...next.messages].slice(-NETWORK_LOG_LIMIT);
+    network.seq = next.seq;
+    network.latest = next.latest;
+    network.devices = new Map(next.devices.map(device => [device.src, device]));
+    network.clients = next.clients;
+    renderNetwork();
+  } catch (error) {
+    const text = error.message.startsWith("Restart") ? error.message : "Network traffic unavailable. Retrying…";
+    for (const panel of [networkPage, instrumentTraffic]) panel.problem(text);
+  } finally {
+    network.busy = false;
+  }
+}
+
+function sender(message) {
+  const device = message.origin === "device" ? network.devices.get(message.src) : undefined;
+  return {
+    manufacturer: device?.manufacturer ?? (message.origin === "client" ? "TCP client" : "Unknown"),
+    model: device?.model ?? "",
+    name: device?.name ?? "",
+  };
+}
+
+function formatValue({ value, unit }) {
+  if (value === null) return "Not available";
+  return unit ? `${value} ${unit}` : String(value);
+}
+
+function matchesTerm(term, { message, who, field }) {
+  const has = (text, option) => String(text).toLowerCase().includes(option);
+  return term.options.some(option => {
+    switch (term.key) {
+      case "device": return message.src === option || message.dst === option;
+      case "src": return /^\d+$/.test(option) ? message.src === Number(option) : has(who.model, option);
+      case "pgn": return /^\d+$/.test(option) ? message.pgn === Number(option) : has(message.name, option);
+      case "manufacturer": return term.exact ? who.manufacturer.toLowerCase() === option : has(who.manufacturer, option);
+      case "model": return has(who.model, option);
+      case "name": return has(who.name, option);
+      case "field": return has(field.name, option);
+      case "value": return has(formatValue(field), option);
+      default: return [message.src, message.pgn, message.name, who.manufacturer, who.model, who.name, field.name, formatValue(field)]
+        .some(text => has(text, option));
+    }
+  });
+}
+
+// Rebuilding the options would close a picker that's open, so only do it when they change.
+function refreshOptions(select, label, entries) {
+  const all = [["", label], ...entries];
+  if (JSON.stringify(all) === JSON.stringify([...select.options].map(o => [o.value, o.textContent]))) return;
+  const previous = select.value;
+  options(select, all);
+  select.value = entries.some(([value]) => value === previous) ? previous : "";
+}
+
+function sourceLabel(src) {
+  const device = network.devices.get(src);
+  if (!device) return String(src);
+  // Some model IDs already start with the maker, e.g. "Airmar DST810".
+  const maker = device.manufacturer.split(" ")[0];
+  return `${src} · ${device.model.startsWith(maker) ? device.model : `${device.manufacturer} ${device.model}`}`;
+}
+
+/**
+ * A filterable table of decoded messages. With `device`, it shows only messages from that source
+ * or addressed to it, and drops the source and manufacturer pickers.
+ */
+function networkPanel({ actions: actionsSlot, body: bodySlot, summary, device = false }) {
+  let source;
+  let view = "latest";
+  let frozen;
+  const control = (tag, label, className) => {
+    const node = element(tag, undefined, className);
+    node.setAttribute("aria-label", label);
+    return node;
+  };
+
+  const actions = element("div", undefined, "actions");
+  const views = control("div", "View", "segmented");
+  views.setAttribute("role", "group");
+  for (const [value, label] of [["latest", "Latest values"], ["log", "Message log"]]) {
+    const button = element("button", label);
+    button.type = "button";
+    button.dataset.view = value;
+    button.setAttribute("aria-pressed", String(value === view));
+    views.append(button);
+  }
+  const pause = element("button", "Pause", "pause");
+  pause.type = "button";
+  pause.setAttribute("aria-pressed", "false");
+  actions.append(views, pause);
+
+  const body = element("div", undefined, "network-panel");
+  const tools = element("div", undefined, "panel library-tools");
+  const filters = element("div", undefined, device ? "filters network-filters device" : "filters network-filters");
+  const search = control("input", "Filter messages");
+  search.type = "search";
+  search.autocomplete = "off";
+  search.placeholder = device ? "Filter: depth, pgn:128267, field:offset, src:14" : "Filter: depth, airmar, src:65, pgn:127508, field:voltage";
+  const sourceSelect = control("select", "Source filter");
+  const makeSelect = control("select", "Manufacturer filter");
+  const pgnSelect = control("select", "PGN filter");
+  const unavailable = element("input");
+  unavailable.type = "checkbox";
+  const unavailableLabel = element("label", undefined, "available-filter");
+  unavailableLabel.append(unavailable, " Show unavailable fields");
+  filters.append(search, ...(device ? [] : [sourceSelect, makeSelect]), pgnSelect, unavailableLabel);
+  const status = element("div", undefined, "catalog-tools");
+  const count = element("span", undefined, "network-count");
+  const hint = element("span", device
+    ? "Words match anything. Narrow with pgn:, field:, value: or src: (a sender), and use commas for either. Select a PGN or field below to filter by it."
+    : "Words match anything. Narrow with src:, pgn:, mfg:, model:, name: or field:, and use commas for either, as in src:65,66. Select a source, manufacturer, PGN or field below to filter by it.", "hint");
+  const clear = element("button", "Clear filters", "ghost network-clear");
+  clear.type = "button";
+  status.append(count, hint, clear);
+  tools.append(filters, status);
+
+  const log = control("div", "Network messages", "panel network-log");
+  log.tabIndex = 0;
+  log.setAttribute("role", "region");
+  const table = element("table");
+  const head = element("tr");
+  const time = element("th", "Last seen");
+  head.append(time, ...["Source", "Manufacturer", "Model", "Name", "PGN", "Field", "Value"].map(text => element("th", text)));
+  const thead = element("thead");
+  thead.append(head);
+  const rows = element("tbody", undefined, "network-rows");
+  table.append(thead, rows);
+  const quiet = element("p", "Waiting for traffic…", "empty");
+  log.append(table, quiet);
+  body.append(tools, log);
+
+  function terms() {
+    const tokens = search.value.toLowerCase().match(/[a-z]+:"[^"]*"|"[^"]*"|\S+/g) ?? [];
+    const list = tokens.map(token => {
+      const match = /^([a-z]+):(.*)$/.exec(token);
+      const key = match && filterKeys[match[1]];
+      const text = (key ? match[2] : token).replaceAll('"', "");
+      return { key: key ?? "any", options: key ? text.split(",").map(s => s.trim()).filter(Boolean) : [text] };
+    }).filter(term => term.options.length && term.options[0]);
+    if (device) list.push({ key: "device", options: [source] });
+    if (!device && sourceSelect.value) list.push({ key: "src", options: [sourceSelect.value] });
+    if (!device && makeSelect.value) list.push({ key: "manufacturer", options: [makeSelect.value.toLowerCase()], exact: true });
+    if (pgnSelect.value) list.push({ key: "pgn", options: [pgnSelect.value] });
+    return list;
+  }
+
+  function data() {
+    const all = frozen ?? network;
+    if (!device) return all;
+    const mine = message => message.src === source || message.dst === source;
+    return { log: all.log.filter(mine), latest: all.latest.filter(mine) };
+  }
+
+  // A cell's filter uses the panel's picker when it has one, or a search word when it doesn't.
+  function narrow(key, value, select) {
+    if (select && filters.contains(select)) {
+      select.value = value;
+    } else {
+      search.value = `${search.value.trim()} ${key}:"${value.toLowerCase()}"`.trim();
+    }
+    render();
+  }
+
+  function filterButton(text, label, onClick) {
+    const button = element("button", text, "cell-filter");
+    button.type = "button";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  function cells({ message, who, fields }) {
+    const span = cell => { cell.rowSpan = fields.length; return cell; };
+    const when = element("td", message.time.slice(11, 23), "network-when");
+    when.title = message.time;
+    if (view === "latest") {
+      const every = message.intervalMs === null ? "Sent once" : `Every ${(message.intervalMs / 1000).toFixed(1)} s`;
+      when.append(element("span", `${every} · ×${message.count}`, "cell-meta"));
+    }
+    if (message.origin === "client") when.append(element("span", "From TCP client", "cell-meta badge"));
+    const src = element("td");
+    src.append(filterButton(String(message.src), `Filter by source ${message.src}`,
+      () => narrow("src", String(message.src), sourceSelect)));
+    const make = element("td");
+    make.append(filterButton(who.manufacturer, `Filter by manufacturer ${who.manufacturer}`,
+      () => narrow("mfg", who.manufacturer, makeSelect)));
+    const pgn = element("td");
+    pgn.append(filterButton(String(message.pgn), `Filter by PGN ${message.pgn}`,
+      () => narrow("pgn", String(message.pgn), pgnSelect)),
+      element("span", message.name, "cell-name"),
+      element("span", `Priority ${message.prio} · ${message.dst === 255 ? "Broadcast" : `To ${message.dst}`}`, "cell-meta"));
+    pgn.title = `CAN data: ${message.frames.join(" | ")}`;
+    return [when, src, make, element("td", who.model || "—"), element("td", who.name || "—"), pgn].map(span);
+  }
+
+  function fieldCells(field) {
+    const name = element("td");
+    name.append(filterButton(field.name, `Filter by field ${field.name}`, () => narrow("field", field.name)));
+    const value = element("td", formatValue(field), field.value === null ? "network-value unavailable" : "network-value");
+    const convert = typeof field.value === "number" && conversions[field.unit];
+    if (convert) value.append(element("span", convert(field.value), "cell-meta"));
+    return [name, value];
+  }
+
+  function render() {
+    if (!body.isConnected) return;
+    const { log: messagesLog, latest } = data();
+    if (!device) {
+      refreshOptions(sourceSelect, "All sources", [...new Set([...network.devices.keys(), ...latest.map(m => m.src)])]
+        .sort((a, b) => a - b).map(src => [String(src), sourceLabel(src)]));
+      refreshOptions(makeSelect, "All manufacturers",
+        [...new Set(latest.map(m => sender(m).manufacturer))].sort().map(make => [make, make]));
+    }
+    refreshOptions(pgnSelect, "All PGNs", [...new Map(latest.map(m => [m.pgn, m.name]))]
+      .sort(([a], [b]) => a - b).map(([pgn, name]) => [String(pgn), `${pgn} · ${name}`]));
+    summary?.(messagesLog, latest);
+    time.textContent = view === "latest" ? "Last seen" : "Time (UTC)";
+
+    const list = terms();
+    const showUnavailable = unavailable.checked;
+    const groups = [];
+    let total = 0;
+    for (const message of view === "latest" ? latest : messagesLog.toReversed()) {
+      const who = sender(message);
+      const fields = message.fields.filter(field => (showUnavailable || field.value !== null)
+        && list.every(term => matchesTerm(term, { message, who, field })));
+      if (!fields.length) continue;
+      total++;
+      if (groups.length < NETWORK_RENDER_LIMIT) groups.push({ message, who, fields });
+    }
+    const noun = view === "latest" ? "message" : "logged message";
+    count.textContent = `${total} ${noun}${total === 1 ? "" : "s"}`
+      + (total > groups.length ? ` · showing the ${view === "latest" ? "first" : "newest"} ${groups.length}` : "");
+    clear.hidden = list.length === (device ? 1 : 0) && !showUnavailable;
+    quiet.hidden = groups.length > 0;
+    quiet.textContent = latest.length ? "No messages match these filters." : "Waiting for traffic…";
+    rows.replaceChildren(...groups.flatMap(group => group.fields.map((field, i) => {
+      const row = element("tr", undefined, i === 0 ? "group-start" : undefined);
+      if (i === 0) row.append(...cells(group));
+      row.append(...fieldCells(field));
+      return row;
+    })));
+  }
+
+  for (const input of [search, sourceSelect, makeSelect, pgnSelect, unavailable]) input.addEventListener("input", render);
+  clear.addEventListener("click", () => {
+    for (const input of [search, sourceSelect, makeSelect, pgnSelect]) input.value = "";
+    unavailable.checked = false;
+    render();
+    search.focus();
+  });
+  views.addEventListener("click", event => {
+    const button = event.target.closest("[data-view]");
+    if (!button) return;
+    view = button.dataset.view;
+    for (const other of views.children) other.setAttribute("aria-pressed", String(other === button));
+    render();
+  });
+  // Pausing keeps what's on screen; filters still apply to it.
+  pause.addEventListener("click", () => {
+    frozen = frozen ? undefined : { log: network.log, latest: network.latest };
+    pause.textContent = frozen ? "Resume" : "Pause";
+    pause.setAttribute("aria-pressed", String(Boolean(frozen)));
+    render();
+  });
+
+  return {
+    render,
+    /** Only the visible panel is in the document, so its labels and buttons are unambiguous. */
+    show(visible, src) {
+      if (device && src !== source) {
+        source = src;
+        for (const input of [search, pgnSelect]) input.value = "";
+        unavailable.checked = false;
+        frozen = undefined;
+        pause.textContent = "Pause";
+        pause.setAttribute("aria-pressed", "false");
+      }
+      if (!visible) {
+        actions.remove();
+        body.remove();
+        return;
+      }
+      if (!body.isConnected) {
+        actionsSlot.append(actions);
+        bodySlot.append(body);
+      }
+      render();
+    },
+    problem(text) {
+      if (!body.isConnected) return;
+      quiet.hidden = false;
+      if (!network.latest.length) quiet.textContent = text;
+      summary?.(undefined, undefined, text);
+    },
+  };
+}
+
+const networkPage = networkPanel({
+  actions: byId("network-actions"),
+  body: byId("network-panel"),
+  summary(log, latest, problem) {
+    if (problem) return void (byId("network-summary").textContent = problem);
+    // Measure against the newest message so a host with a different clock still reports a rate.
+    const newest = Date.parse(log.at(-1)?.time ?? 0);
+    const recent = log.filter(m => newest - Date.parse(m.time) < 5000).length;
+    const talking = new Set(latest.map(m => m.src)).size;
+    byId("network-summary").textContent = `${talking} source${talking === 1 ? "" : "s"} sending ${latest.length} kinds of message · `
+      + `about ${Math.round(recent / 5)} messages/s · ${network.clients} TCP client${network.clients === 1 ? "" : "s"}`;
+  },
+});
+
+const instrumentTraffic = networkPanel({
+  actions: byId("instrument-traffic-actions"),
+  body: byId("instrument-traffic-panel"),
+  device: true,
+  summary(log, latest, problem) {
+    const box = byId("instrument-traffic-summary");
+    if (problem) return void (box.textContent = problem);
+    const src = route().src;
+    const sent = latest.filter(m => m.src === src).length;
+    const received = latest.length - sent;
+    box.textContent = `${sent} kind${sent === 1 ? "" : "s"} of message sent by source ${src}`
+      + (received ? ` · ${received} addressed to it` : "");
+  },
+});
+
+function renderNetwork() {
+  networkPage.render();
+  instrumentTraffic.render();
+}
+
 window.addEventListener("hashchange", showPage);
 loadArtwork().catch(error => console.warn(error));
 showPage();
 poll();
 setInterval(poll, 1500);
+setInterval(pollNetwork, 1000);

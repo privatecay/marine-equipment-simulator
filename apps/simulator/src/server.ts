@@ -11,6 +11,7 @@ import {
 import { active, changeBoat, loadFleet, updateActive, type BoatAction, type Fleet } from "./boats.js";
 import { startCatalog } from "./catalog-sync.js";
 import { advertise, labId } from "./discovery.js";
+import { networkDevices, networkMonitor } from "./network.js";
 import { build, isNewer, releaseChecker } from "./version.js";
 
 interface Settings {
@@ -31,6 +32,7 @@ const assets = new Map([
   ["/", "text/html"],
   ["/style.css", "text/css"],
   ["/app.js", "text/javascript"],
+  ["/theme.js", "text/javascript"],
   ["/instruments.svg", "image/svg+xml"],
 ]);
 
@@ -85,12 +87,13 @@ export async function startSimulator({
   const onCommand = (config: BusConfig) => save(updateActive(state, { config }));
   const czone = czoneOptions && new CZoneSwitching(czoneOptions);
   let bus = new DeviceBus(active(state).config, onCommand, Date.now(), { czone });
+  const network = networkMonitor();
   // Keep TCP connections open while switching to a fresh simulation clock and samples.
   const gateway = await startGateway(tcpPort, {
     discover: (pgn, dst) => bus.discover(pgn, dst),
     command: (bank, changes) => bus.command(bank, changes),
     receive: frame => bus.receive(frame),
-  }, rawHost);
+  }, rawHost, { onLine: (line, origin) => network.record(line, origin) });
 
   const latestRelease = releaseChecker();
   const catalog = startCatalog(directory, catalogFetch);
@@ -103,7 +106,7 @@ export async function startSimulator({
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(data));
     };
-    const path = req.url?.split("?")[0] ?? "";
+    const [path = "", query = ""] = req.url?.split("?") ?? [];
     if (path === "/health" && req.method === "GET") {
       return json(200, { ok: true, labId: bonjour === "relay" ? id : undefined });
     }
@@ -115,6 +118,13 @@ export async function startSimulator({
       }
     }
     if (path === "/api/version" && req.method === "GET") return json(200, { ...build, catalog: catalog.status });
+    if (path === "/api/network" && req.method === "GET") {
+      const since = Number(new URLSearchParams(query).get("since"));
+      return json(200, {
+        ...network.snapshot(Number.isSafeInteger(since) ? since : 0),
+        devices: networkDevices(active(state).config), clients: gateway.clients,
+      });
+    }
     if (path === "/api/updates" && req.method === "POST") {
       if (req.headers["sec-fetch-site"] === "cross-site" || req.headers["x-check-updates"] !== "1") {
         return json(403, { error: "Expected a same-origin update check." });
@@ -178,6 +188,7 @@ export async function startSimulator({
       } else if (change.boat.action !== "rename") {
         bus = new DeviceBus(active(state).config, onCommand, Date.now(), { czone });
         gateway.recent.length = 0;
+        network.reset();
         gateway.send(bus.discover(60928, 255));
       }
     } else if (req.method !== "GET") return json(405, { error: "Use GET or PUT" });

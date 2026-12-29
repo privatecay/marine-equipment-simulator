@@ -17,14 +17,20 @@ export interface VirtualBus {
   receive?(frame: GatewayFrame): string[];
 }
 
+export interface GatewayOptions {
+  /** Every RAW line on the network: sent by the virtual devices, or written by a TCP client. */
+  onLine?(line: string, origin: "device" | "client"): void;
+}
+
 /** A virtual YDWG-02 server only. Never opens an outbound connection or a CAN interface. */
-export async function startGateway(port: number, bus: VirtualBus, host = "0.0.0.0") {
+export async function startGateway(port: number, bus: VirtualBus, host = "0.0.0.0", { onLine }: GatewayOptions = {}) {
   const sockets = new Set<net.Socket>();
   const violations: Array<{ pgn: number; line: string; timestamp: string }> = [];
   const recent: Array<{ time: string; src: number; pgn: number }> = [];
   function send(lines: string[], targets: Iterable<net.Socket> = sockets) {
     if (!lines.length) return;
     for (const line of lines) {
+      onLine?.(line, "device");
       const parsed = parseYdwgLine(line);
       if (parsed) recent.unshift({ time: new Date().toISOString(), src: parsed.src, pgn: parsed.pgn });
       if (recent.length > 32) recent.pop();
@@ -39,6 +45,7 @@ export async function startGateway(port: number, bus: VirtualBus, host = "0.0.0.
   function receive(line: string, socket: net.Socket) {
     const frame = parseYdwgLine(line);
     if (!frame) return;
+    onLine?.(line, "client");
     const { pgn, src, dst, data } = frame;
     if (pgn === 59904 && data.length >= 3) {
       const requested = data[0]! | (data[1]! << 8) | (data[2]! << 16);
