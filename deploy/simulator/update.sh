@@ -72,7 +72,7 @@ rollback() {
     IFS= read -r original < "$backup/directory"
     [ "$dir" = "$original" ] || die "data directory changed"
     id=$(docker image inspect -f '{{.Id}}' "$previous")
-    [ "$previous" = "marine-instrument-lab-rollback:${id#sha256:}" ] || die "rollback tag changed"
+    [ "$previous" = "marine-equipment-simulator-rollback:${id#sha256:}" ] || die "rollback tag changed"
     [ -f "$backup/devices.json" ] || die "missing backup"
     compose stop "$service"
     # Replace only simulator state, never the directory or the current password.
@@ -96,13 +96,13 @@ fi
 
 [ -f "$file" ] && [ ! -L "$file" ] || die "expected a regular devices.json"
 old=$(docker inspect -f '{{.Image}}' "$cid")
-previous=marine-instrument-lab-rollback:${old#sha256:}
+previous=marine-equipment-simulator-rollback:${old#sha256:}
 docker image tag "$old" "$previous"
 # Let Compose resolve SIM_IMAGE even on older installs with a local default.
 target=$(compose -f - config --images "$service" <<'EOF'
 services:
   nmea-simulator:
-    image: ${SIM_IMAGE:-ghcr.io/privatecay/marine-instrument-lab:latest}
+    image: ${SIM_IMAGE:-ghcr.io/privatecay/marine-equipment-simulator:latest}
 EOF
 )
 SIM_IMAGE=$target compose pull "$service"

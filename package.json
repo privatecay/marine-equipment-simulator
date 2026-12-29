@@ -1,5 +1,5 @@
 {
-  "name": "@privatecay/marine-instrument-lab",
+  "name": "@privatecay/marine-equipment-simulator",
   "version": "0.1.6",
   "private": true,
   "type": "module",
@@ -34,7 +34,7 @@
   "dependencies": {
     "@canboat/canboatjs": "3.20.0",
     "@homebridge/ciao": "^1.4.2",
-    "@privatecay/device-library": "https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4"
+    "@privatecay/marine-equipment-library": "https://codeload.github.com/privatecay/marine-equipment-library/tar.gz/fa9f17f8aea255c79d23a763277b372722ffbf01"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

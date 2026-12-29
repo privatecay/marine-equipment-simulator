@@ -27,6 +27,6 @@ const server = await startSimulator({
   catalogFetch: process.env.SIM_CATALOG_SYNC === "off" ? undefined : fetch,
   czone,
 });
-console.log(`Marine Instrument Lab: device manager on ${server.httpPort}, YDWG RAW TCP on ${server.tcpPort}`);
+console.log(`Marine Equipment Simulator: device manager on ${server.httpPort}, YDWG RAW TCP on ${server.tcpPort}`);
 if (czone) console.log(`CZone switching: ${czone.mode} mode on switch instance 0. Lab network only, never a real CAN bus.`);
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => void server.close());

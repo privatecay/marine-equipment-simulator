@@ -1,17 +1,17 @@
-name: Device Library update
+name: Marine Equipment Library update
 
 on:
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:
 
-concurrency: device-library-update
+concurrency: marine-equipment-library-update
 permissions:
   contents: read
 
 jobs:
   propose:
-    if: github.ref == 'refs/heads/main' && github.repository == 'privatecay/marine-instrument-lab'
+    if: github.ref == 'refs/heads/main' && github.repository == 'privatecay/marine-equipment-simulator'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -30,10 +30,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          repo=repos/privatecay/device-library
+          repo=repos/privatecay/marine-equipment-library
           sha=$(gh api "$repo/commits/main" --jq .sha)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          if [[ $(<package.json) == *"device-library/tar.gz/$sha"* ]]; then exit 0; fi
+          if [[ $(<package.json) == *"marine-equipment-library/tar.gz/$sha"* ]]; then exit 0; fi
           runs="$repo/actions/workflows/pages.yml/runs?branch=main&head_sha=$sha&status=success"
           published=$(gh api "$runs" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')
           if [[ "$published" -gt 0 ]]; then
@@ -55,14 +55,14 @@ jobs:
         id: pr
         if: steps.catalog.outputs.sha
         with:
-          branch: automation/device-library
+          branch: automation/marine-equipment-library
           add-paths: |
             package.json
             pnpm-lock.yaml
-          title: Update Device Library
-          commit-message: Update Device Library to ${{ steps.catalog.outputs.sha }}
+          title: Update Marine Equipment Library
+          commit-message: Update Marine Equipment Library to ${{ steps.catalog.outputs.sha }}
           body: |
-            [Device Library revision](https://github.com/privatecay/device-library/commit/${{ steps.catalog.outputs.sha }})
+            [Marine Equipment Library revision](https://github.com/privatecay/marine-equipment-library/commit/${{ steps.catalog.outputs.sha }})
 
             Review simulation and artwork changes. Check the [compatibility run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) before merging.
 

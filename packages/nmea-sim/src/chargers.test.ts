@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { defaultConfig, DeviceBus, parseYdwgLine, profiles, validateConfig } from "./index.js";
 
-const library = dirname(createRequire(import.meta.url).resolve("@privatecay/device-library"));
+const library = dirname(createRequire(import.meta.url).resolve("@privatecay/marine-equipment-library"));
 
 function charger(slug: string) {
   const template = profiles[`victron-energy-${slug}`]!.template;

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 SIM_RAW_HOST=${SIM_RAW_HOST:-$(ipconfig getifaddr en0 || ipconfig getifaddr en1 || :)}
 [ -n "$SIM_RAW_HOST" ] || { echo "lab: no LAN address on en0 or en1; set SIM_RAW_HOST" >&2; exit 1; }
-SIM_DATA_DIR=${SIM_DATA_DIR:-$HOME/.local/share/marine-instrument-lab}
+SIM_DATA_DIR=${SIM_DATA_DIR:-$HOME/.local/share/marine-equipment-simulator}
 mkdir -p -m 700 "$SIM_DATA_DIR"
 if [ -z "${SIM_CZONE_CONFIG:-}" ] && [ -f "$SIM_DATA_DIR/czone.json" ]; then
   export SIM_CZONE_CONFIG="$SIM_DATA_DIR/czone.json"

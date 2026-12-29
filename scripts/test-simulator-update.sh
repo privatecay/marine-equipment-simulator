@@ -116,7 +116,7 @@ export SIM_RAW_HOST=192.0.2.42
 mv .env previous-env
 mv "$bind" data
 bind=$root/data
-expected=ghcr.io/privatecay/marine-instrument-lab:latest
+expected=ghcr.io/privatecay/marine-equipment-simulator:latest
 ./update.sh
 [ "$(cat running)" = sha256:new ]
 [ ! -e .env ]

@@ -41,5 +41,5 @@ jobs:
           retention-days: 7
       - name: Exercise standalone container, persistence and Signal K
         run: |
-          docker build -f deploy/simulator/Dockerfile -t marine-instrument-lab:check .
-          node scripts/smoke-simulator.mjs marine-instrument-lab:check
+          docker build -f deploy/simulator/Dockerfile -t marine-equipment-simulator:check .
+          node scripts/smoke-simulator.mjs marine-equipment-simulator:check

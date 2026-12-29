@@ -147,7 +147,7 @@ export async function startSimulator({
     if (asset && req.method === "GET") {
       try {
         const url = path === "/instruments.svg"
-          ? new URL(import.meta.resolve("@privatecay/device-library/instruments.svg"))
+          ? new URL(import.meta.resolve("@privatecay/marine-equipment-library/instruments.svg"))
           : new URL(`../public${path === "/" ? "/index.html" : path}`, import.meta.url);
         const body = await readFile(url);
         res.writeHead(200, { "Content-Type": `${asset}; charset=utf-8` });

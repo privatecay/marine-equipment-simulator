@@ -54,8 +54,8 @@ it("publishes simulated RAW at the listener port and uses a stable host across r
   const id = labId(directory);
   const host = "192.0.2.42";
   const record = {
-    name: "Marine Instrument Lab", type: "ydwg-raw", domain: "local", port: 3223,
-    hostname: `marine-lab-${id.replaceAll("-", "").slice(0, 12)}`, restrictedAddresses: [host],
+    name: "Marine Equipment Simulator", type: "ydwg-raw", domain: "local", port: 3223,
+    hostname: `equip-sim-${id.replaceAll("-", "").slice(0, 12)}`, restrictedAddresses: [host],
     txt: { v: "1", id, source: "simulated" },
   };
   await advertise(host, 3223, id)();

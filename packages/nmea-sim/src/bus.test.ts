@@ -1,5 +1,5 @@
 import { FromPgn } from "@canboat/canboatjs";
-import { catalog, simulations } from "@privatecay/device-library";
+import { catalog, simulations } from "@privatecay/marine-equipment-library";
 import { describe, expect, it } from "vitest";
 import {
   defaultConfig, DeviceBus, ENGINE_GATEWAY, hasChannelLabels, parseYdwgLine, profiles, splitFactoryInstruments, upgradeConfig, validateConfig,

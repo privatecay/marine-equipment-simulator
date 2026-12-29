@@ -775,7 +775,7 @@ byId("open-about").addEventListener("click", async () => {
     const { version, channel, revision, library, catalog } = await response.json();
     installed.textContent = `Version ${version} · ${channel}${revision ? ` · ${revision.slice(0, 7)}` : ""}`;
     link.textContent = catalog.revision.slice(0, 7);
-    link.href = `https://github.com/privatecay/device-library/commit/${catalog.revision}`;
+    link.href = `https://github.com/privatecay/marine-equipment-library/commit/${catalog.revision}`;
     byId("engine-library").textContent = `Bundled simulation profiles · ${library.slice(0, 7)}`;
   } catch {
     installed.textContent = "Build details unavailable";
@@ -881,7 +881,7 @@ async function loadLibrary() {
     renderLibrary();
   } catch {
     if (request !== libraryRequest) return;
-    if (!library) catalog.textContent = "Device library unavailable. Reload to retry.";
+    if (!library) catalog.textContent = "Library unavailable. Reload to retry.";
     else byId("catalog-status").textContent = "Couldn’t load the updated library. Reload to retry.";
   }
 }
@@ -914,7 +914,7 @@ function specFields(record) {
 function showSpecs(item) {
   byId("spec-make").textContent = item.make;
   byId("spec-title").textContent = item.model;
-  byId("spec-link").href = `https://privatecay.github.io/device-library/devices/${item.profile}/`;
+  byId("spec-link").href = `https://privatecay.github.io/marine-equipment-library/devices/${item.profile}/`;
   const content = byId("spec-content");
   content.replaceChildren(element("p", item.description, "hint"));
   if (item.specifications !== "NA") content.append(specFields(item.specifications));
@@ -1052,7 +1052,7 @@ byId("boat-file").addEventListener("change", async event => {
     byId("name").value = data.name;
     draft.config = data.config;
   } catch {
-    message("boat-error", "Choose a Marine Instrument Lab boat JSON file (up to 256 KB).");
+    message("boat-error", "Choose a Marine Equipment Simulator boat JSON file (up to 256 KB).");
   }
 });
 

@@ -10,7 +10,7 @@ that can read and restore the simulator files with their original ownership.
 ./update.sh rollback  # undo the last upgrade once, without pulling
 ```
 
-Compose resolves `SIM_IMAGE` (default `ghcr.io/privatecay/marine-instrument-lab:latest`)
+Compose resolves `SIM_IMAGE` (default `ghcr.io/privatecay/marine-equipment-simulator:latest`)
 and `SIM_DATA` (default `./data`) from the environment and `.env`. The script
 never sources or edits `.env`. It requires the configured `/data` bind to
 match the deployed one. Use a dedicated directory with a regular `devices.json`.
@@ -36,7 +36,7 @@ It does **not** pin future deployments: set `SIM_IMAGE` to a known-good release
 before a subsequent `docker compose up` if you want to stay on that release.
 
 **Keep `.simulator-updates/` private and out of Git.** It can contain plaintext
-passwords. Backups and `marine-instrument-lab-rollback:*` image tags are retained
+passwords. Backups and `marine-equipment-simulator-rollback:*` image tags are retained
 until you remove them. Do not prune the last recovery pair. After an interruption,
 check the service and `.simulator-updates/previous` before retrying rollback;
 remove a stale `lock` directory only after confirming no updater is running.

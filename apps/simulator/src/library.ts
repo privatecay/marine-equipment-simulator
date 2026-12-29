@@ -1,4 +1,4 @@
-import { catalog, simulations, type Instrument } from "@privatecay/device-library";
+import { catalog, simulations, type Instrument } from "@privatecay/marine-equipment-library";
 import { profiles } from "../../../packages/nmea-sim/dist/index.js";
 import { strict as assert } from "node:assert";
 import { globSync, readFileSync } from "node:fs";
@@ -16,7 +16,7 @@ const bundledPGNs = new Map(Object.values(catalog.manufacturers).flatMap(models 
 
 // Build the same data-only input as the Pages publisher for first use offline.
 export function bundledFeed() {
-  const root = dirname(fileURLToPath(import.meta.resolve("@privatecay/device-library")));
+  const root = dirname(fileURLToPath(import.meta.resolve("@privatecay/marine-equipment-library")));
   const devices = [];
   for (const path of globSync("manufacturers/*/*/device.json", { cwd: root }).sort()) {
     const file = join(root, path);

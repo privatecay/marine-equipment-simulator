@@ -20,7 +20,7 @@ const result = spawnSync("docker", [
   "--file", "deploy/simulator/Dockerfile", "--tag", tag,
   "--build-arg", `SIM_CHANNEL=${channel}`, "--build-arg", `SIM_REVISION=${process.env.GITHUB_SHA ?? ""}`,
   "--label", `org.opencontainers.image.version=${version}`,
-  "--label", `io.privatecay.device-library.revision=${build.library}`,
+  "--label", `io.privatecay.marine-equipment-library.revision=${build.library}`,
   ...(flag === "--push" ? ["--push"] : ["--output=type=cacheonly"]), ".",
 ], { cwd: fileURLToPath(new URL("../", import.meta.url)), stdio: "inherit" });
 if (result.error) throw result.error;

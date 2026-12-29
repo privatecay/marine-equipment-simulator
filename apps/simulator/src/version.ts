@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as {
   version: string; dependencies: Record<string, string>;
 };
-const pin = manifest.dependencies["@privatecay/device-library"]
-  ?.match(/^https:\/\/codeload\.github\.com\/privatecay\/device-library\/tar\.gz\/([a-f0-9]{40})$/);
-if (!pin) throw new Error("Missing Device Library commit in package.json");
+const pin = manifest.dependencies["@privatecay/marine-equipment-library"]
+  ?.match(/^https:\/\/codeload\.github\.com\/privatecay\/marine-equipment-library\/tar\.gz\/([a-f0-9]{40})$/);
+if (!pin) throw new Error("Missing Marine Equipment Library commit in package.json");
 
 export const build = {
   version: manifest.version,
@@ -21,8 +21,8 @@ export function releaseChecker(request = fetch) {
   return () => {
     if (!cached || Date.now() >= expires) {
       expires = Date.now() + 60_000;
-      cached = request("https://api.github.com/repos/privatecay/marine-instrument-lab/releases/latest", {
-        headers: { "User-Agent": "Marine-Instrument-Lab" },
+      cached = request("https://api.github.com/repos/privatecay/marine-equipment-simulator/releases/latest", {
+        headers: { "User-Agent": "Marine-Equipment-Simulator" },
         signal: AbortSignal.timeout(5000),
       }).then(async response => {
         if (response.status === 404) return null;

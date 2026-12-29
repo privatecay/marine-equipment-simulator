@@ -16,7 +16,7 @@ jobs:
 
   publish:
     needs: verify
-    if: github.repository == 'privatecay/marine-instrument-lab'
+    if: github.repository == 'privatecay/marine-equipment-simulator'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency: simulator-publish-${{ github.ref_type }}
@@ -24,7 +24,7 @@ jobs:
       contents: write
       packages: write
     env:
-      IMAGE: ghcr.io/privatecay/marine-instrument-lab
+      IMAGE: ghcr.io/privatecay/marine-equipment-simulator
     steps:
       - uses: actions/checkout@v6
         with:

@@ -1,4 +1,4 @@
-import { simulations, type Simulation } from "@privatecay/device-library";
+import { simulations, type Simulation } from "@privatecay/marine-equipment-library";
 
 export interface Device {
   role: string;

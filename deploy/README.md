@@ -1,15 +1,15 @@
-# Run Marine Instrument Lab in Docker
+# Run Marine Equipment Simulator in Docker
 
 ## Standalone installation
 
 Use Docker Engine with a recent Compose plugin (`docker compose up --wait`)
 on Linux AMD64 or ARM64. Only the host needs Docker. No Git checkout, Node,
-or Device Library download is needed. The installer and `:latest` image track the
-[stable release](https://github.com/privatecay/marine-instrument-lab/releases/latest).
+or Marine Equipment Library download is needed. The installer and `:latest` image track the
+[stable release](https://github.com/privatecay/marine-equipment-simulator/releases/latest).
 
 ```sh
-mkdir marine-instrument-lab && cd marine-instrument-lab
-base=https://github.com/privatecay/marine-instrument-lab/releases/latest/download
+mkdir marine-equipment-simulator && cd marine-equipment-simulator
+base=https://github.com/privatecay/marine-equipment-simulator/releases/latest/download
 curl -fLO "$base/docker-compose.yml"
 curl -fLO "$base/update.sh"
 curl -fLO "$base/UPDATE.md"
@@ -37,25 +37,25 @@ For opt-in discovery use Linux Docker Engine with host networking available,
 a reserved NAS IPv4 address and a dedicated trusted lab LAN. Use version
 0.1.5 or newer with its matching `docker-compose.bonjour.yml`, `update.sh`
 and image. Alternatively, [build locally](#build-from-source), put
-`SIM_IMAGE=marine-instrument-lab:local` in `deploy/simulator/.env`, and run
+`SIM_IMAGE=marine-equipment-simulator:local` in `deploy/simulator/.env`, and run
 the commands below from `deploy/simulator` **skipping the download**.
 
 In the standalone installation directory, download the extra release asset:
 
 ```sh
-base=https://github.com/privatecay/marine-instrument-lab/releases/latest/download
+base=https://github.com/privatecay/marine-equipment-simulator/releases/latest/download
 curl -fLO "$base/docker-compose.bonjour.yml"
 ```
 
 Replace `192.168.1.42` with the NAS's **primary lab interface address**,
 never `0.0.0.0`, a container IP or a public address. Leave `SIM_HTTP_BIND`
 at `127.0.0.1:8080`. Add these settings once; `SIM_BONJOUR_NAME` is optional
-and defaults to `Marine Instrument Lab`. If you have a custom override,
+and defaults to `Marine Equipment Simulator`. If you have a custom override,
 merge it manually instead of overwriting it.
 
 ```sh
 echo 'SIM_RAW_HOST=192.168.1.42' >> .env
-echo 'SIM_BONJOUR_NAME=Workshop Lab' >> .env
+echo 'SIM_BONJOUR_NAME=Workshop Simulator' >> .env
 cp -i docker-compose.bonjour.yml docker-compose.override.yml
 docker compose config
 docker compose up -d --wait
@@ -74,8 +74,8 @@ Allow multicast DNS (UDP `5353`) and TCP `2223` on the lab LAN. Join that
 Wi-Fi on the iPhone, grant Conn Local Network access and select the named
 simulated lab. To check discovery from a Mac, run
 `dns-sd -B _ydwg-raw._tcp local.` then
-`dns-sd -L "Workshop Lab" _ydwg-raw._tcp local.`. Expect a
-`marine-lab-….local.` target, port `2223`, `v=1`, `source=simulated` and
+`dns-sd -L "Workshop Simulator" _ydwg-raw._tcp local.`. Expect a
+`equip-sim-….local.` target, port `2223`, `v=1`, `source=simulated` and
 `id=<UUID>`. If multicast is filtered, enter the NAS LAN IP and port `2223`
 manually. Guest Wi-Fi client isolation can block both methods.
 
@@ -103,8 +103,8 @@ off any network bridged to a real CAN bus.
 
 ## Updates
 
-**Catalog:** After GitHub Pages publishes the Device Library feed, the lab
-refreshes at startup, every six hours, or from **Device library → Refresh
+**Catalog:** After GitHub Pages publishes the Marine Equipment Library feed, the lab
+refreshes at startup, every six hours, or from **Library → Refresh
 library**. The last good snapshot, including artwork, lives in
 `/data/lab-catalog.json`. This is a replaceable cache, separate from your boats.
 For offline-only installations, set `SIM_CATALOG_SYNC=off` in `.env` with
@@ -115,7 +115,7 @@ the container for environment changes to take effect.
 **Simulator and engine:**
 Run updates **on the Docker host**, in the installation directory. The
 default `:latest` tracks stable releases. To freeze a version, set
-`SIM_IMAGE=ghcr.io/privatecay/marine-instrument-lab:X.Y.Z` in `.env` using
+`SIM_IMAGE=ghcr.io/privatecay/marine-equipment-simulator:X.Y.Z` in `.env` using
 a published version without `v`. Change it before upgrading a pinned install.
 Use `:edge` only to opt into development builds. Publishing an image never
 restarts your container.
@@ -148,13 +148,13 @@ override. A different project directory can start a second, empty simulator.
 From the repository root:
 
 ```sh
-docker build -f deploy/simulator/Dockerfile -t marine-instrument-lab:local .
+docker build -f deploy/simulator/Dockerfile -t marine-equipment-simulator:local .
 docker network inspect nmea-lab >/dev/null 2>&1 || docker network create nmea-lab
 mkdir -p deploy/simulator/data
-SIM_IMAGE=marine-instrument-lab:local docker compose -f deploy/simulator/docker-compose.yml up -d --wait
+SIM_IMAGE=marine-equipment-simulator:local docker compose -f deploy/simulator/docker-compose.yml up -d --wait
 ```
 
-For repeated local use put `SIM_IMAGE=marine-instrument-lab:local` in
+For repeated local use put `SIM_IMAGE=marine-equipment-simulator:local` in
 `deploy/simulator/.env` and run Compose from `deploy/simulator`. Rebuild the
 image manually instead of pulling it.
 
@@ -165,7 +165,7 @@ From the repository root start the independent Signal K project using
 at http://127.0.0.1:3000. Add a Yacht Devices RAW TCP (NMEA 2000) connection
 to host `nmea-simulator` port `2223` on the shared `nmea-lab` Docker network.
 Disable other demo feeds. For an automated check with disposable containers
-and temporary data use `node scripts/smoke-simulator.mjs marine-instrument-lab:local`.
+and temporary data use `node scripts/smoke-simulator.mjs marine-equipment-simulator:local`.
 
 `SIM_DATA`, `SIGNALK_DATA`
 and `LAB_NETWORK` override storage paths and network name. Keep local

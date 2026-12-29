@@ -1,20 +1,20 @@
-# Marine Instrument Lab
+# Marine Equipment Simulator
 
-Marine Instrument Lab lets you recreate your boat’s NMEA 2000 network without
+Marine Equipment Simulator lets you recreate your boat’s NMEA 2000 network without
 plugging in any hardware. Choose the gear you have on board from the
-[Device Library](https://github.com/privatecay/device-library) and install it
-on a virtual boat. The lab saves each boat’s devices and settings so you can
+[Marine Equipment Library](https://github.com/privatecay/marine-equipment-library) and install it
+on a virtual boat. The simulator saves each boat’s devices and settings so you can
 pick up where you left off.
 
 Your virtual instruments can stream sample readings like depth, water
 temperature and battery voltage over your local Ethernet or Wi-Fi network.
-Use the lab as a data source for [Signal K](https://signalk.org/) to test
+Use the simulator as a data source for [Signal K](https://signalk.org/) to test
 your apps and dashboards from shore.
 
 ## Get started
 
 For a server, NAS or Raspberry Pi, use the [standalone Docker installation](deploy/README.md).
-The image includes the simulator, engine, and an offline Device Library snapshot.
+The image includes the simulator, engine, and an offline Marine Equipment Library snapshot.
 Use **About & updates** in the footer to see the running build, active catalog
 and bundled simulation profile revisions.
 **Check for updates** is optional: it asks GitHub for the latest stable release,
@@ -27,7 +27,7 @@ See [the Docker setup](deploy/README.md) for Signal K.
 
 By default only this computer can connect and nothing is advertised.
 
-## Discover the lab in Conn on iPhone
+## Discover the simulator in Conn on iPhone
 
 For a NAS, follow [Linux Docker and Bonjour](deploy/README.md#bonjour-on-a-linux-nas).
 From source, stop the previous instance and run this from the repository root
@@ -38,7 +38,7 @@ the checkout.
 
 ```sh
 pnpm install --frozen-lockfile
-SIM_DATA_DIR="$HOME/.local/share/marine-instrument-lab" \
+SIM_DATA_DIR="$HOME/.local/share/marine-equipment-simulator" \
   SIM_RAW_HOST=192.168.1.42 SIM_BONJOUR=on pnpm dev:simulator
 ```
 
@@ -48,12 +48,12 @@ http://127.0.0.1:8080. Omit `SIM_BONJOUR=on` for manual LAN access only.
 Stop and restart without either network setting to return to loopback.
 
 Connect the iPhone to the same LAN, allow Conn Local Network access and
-choose **Marine Instrument Lab** as a simulated source. Set
-`SIM_BONJOUR_NAME="Workshop Lab"` to distinguish installations. If multicast
+choose **Marine Equipment Simulator** as a simulated source. Set
+`SIM_BONJOUR_NAME="Workshop Simulator"` to distinguish installations. If multicast
 is blocked, enter the lab's LAN address and TCP port `2223` manually.
 Use a DHCP reservation and allow local mDNS (UDP `5353`) and TCP `2223`.
 
-The service `_ydwg-raw._tcp.local.` points to a stable `marine-lab-….local`
+The service `_ydwg-raw._tcp.local.` points to a stable `equip-sim-….local`
 hostname with TXT `v=1`, `source=simulated`, and `id=<UUID>` from
 `lab-id.txt` in the data directory. Preserve it across upgrades; omit it when
 copying boats to a different lab. The ID identifies the installation, not the
@@ -107,10 +107,10 @@ by default, or in `SIM_DATA_DIR`. Existing single configurations appear as
 older versions cannot read the multi-boat file. Restore the backup to roll back.
 Do not expose the manager or RAW stream to the public internet.
 
-## Device Library updates
+## Marine Equipment Library updates
 
 On startup and every six hours the simulator checks the public
-[Device Library feed](https://privatecay.github.io/device-library/lab-catalog.json)
+[Marine Equipment Library feed](https://privatecay.github.io/marine-equipment-library/lab-catalog.json)
 in the background. **Refresh library** checks immediately. Only the simulator
 host contacts Pages; it sends no boat data. Catalog descriptions, specifications
 and approved illustrations can update without a new Docker image.
@@ -229,23 +229,23 @@ never on a real CAN bus.
 
 ## Development
 
-The Lab is one package, `@privatecay/marine-instrument-lab`, with two entry points:
+The simulator is one package, `@privatecay/marine-equipment-simulator`, with two entry points:
 
-- `@privatecay/marine-instrument-lab` is the reusable TypeScript engine from
+- `@privatecay/marine-equipment-simulator` is the reusable TypeScript engine from
   `packages/nmea-sim`: device bus, codecs and RAW TCP gateway, using CANboatJS.
-- `@privatecay/marine-instrument-lab/server` exposes `startSimulator` from
+- `@privatecay/marine-equipment-simulator/server` exposes `startSimulator` from
   `apps/simulator`, which also holds the UI.
 
 Importing either one opens no sockets. `pnpm build` compiles both;
 `pnpm build:engine` compiles only the engine for projects that embed it. The
-[Device Library](https://github.com/privatecay/device-library) pin is in `package.json`.
+[Marine Equipment Library](https://github.com/privatecay/marine-equipment-library) pin is in `package.json`.
 For new equipment, follow the library's
-[equipment checklist](https://github.com/privatecay/device-library/blob/main/EQUIPMENT_SPEC.md).
+[equipment checklist](https://github.com/privatecay/marine-equipment-library/blob/main/EQUIPMENT_SPEC.md).
 The pin provides simulation definitions and the offline fallback. Approved front
 views appear on instruments, with alternate views in the library where available.
 The bundled sprite remains the fallback. Catalog-only devices stay off the bus.
 
-[Device Library update](.github/workflows/library.yml) updates that build-time
+[Marine Equipment Library update](.github/workflows/library.yml) updates that build-time
 pin separately from live catalog sync. It checks every six hours
 and on manual dispatch. Once the library's Pages workflow succeeds on its
 current `main`, it opens or refreshes one review PR. Follow the compatibility
@@ -267,7 +267,7 @@ Run `pnpm test` for engine and discovery tests. For browser and server tests, ru
 
 [Publish simulator](.github/workflows/publish.yml) runs the same checks as a
 pull request, including a disposable Docker/Signal K integration test. Successful
-pushes to `main` publish `ghcr.io/privatecay/marine-instrument-lab:edge` for
+pushes to `main` publish `ghcr.io/privatecay/marine-equipment-simulator:edge` for
 Linux AMD64 and ARM64. After the first push, set the GHCR package visibility
 to **Public** and confirm anonymous pulls work; repository visibility alone
 does not grant access to the image.
@@ -278,4 +278,4 @@ push a `vX.Y.Z` tag on that commit. The workflow rejects mismatched or reused ve
 Compose file, optional Bonjour override and updater. Protect release tags and never move them. First
 publish `edge` and configure package visibility before advertising the installer.
 For a local two-platform build without publishing:
-`pnpm release:simulator ghcr.io/privatecay/marine-instrument-lab edge --check`.
+`pnpm release:simulator ghcr.io/privatecay/marine-equipment-simulator edge --check`.

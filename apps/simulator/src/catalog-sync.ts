@@ -3,7 +3,7 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { bundledCatalog, parseCatalog } from "./library.js";
 
-const feedURL = "https://privatecay.github.io/device-library/lab-catalog.json";
+const feedURL = "https://privatecay.github.io/marine-equipment-library/lab-catalog.json";
 const maxBytes = 8 * 1024 * 1024;
 const interval = 6 * 60 * 60 * 1000;
 

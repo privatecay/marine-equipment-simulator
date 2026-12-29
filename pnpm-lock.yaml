@@ -14,9 +14,9 @@ importers:
       '@homebridge/ciao':
         specifier: ^1.4.2
         version: 1.4.2
-      '@privatecay/device-library':
-        specifier: https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4
-        version: https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4
+      '@privatecay/marine-equipment-library':
+        specifier: https://codeload.github.com/privatecay/marine-equipment-library/tar.gz/fa9f17f8aea255c79d23a763277b372722ffbf01
+        version: https://codeload.github.com/privatecay/marine-equipment-library/tar.gz/fa9f17f8aea255c79d23a763277b372722ffbf01
     devDependencies:
       '@playwright/test':
         specifier: ^1.66.1
@@ -210,8 +210,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@privatecay/device-library@https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4':
-    resolution: {gitHosted: true, integrity: sha512-sJVWR7W1t3/zi+/JaviU5r4HpccQ0TQVgNPiQbpSzw1L8T9ab+5Nhwfy7QR23V63PqiVmZNXq/iPE30sBJK7yQ==, tarball: https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4}
+  '@privatecay/marine-equipment-library@https://codeload.github.com/privatecay/marine-equipment-library/tar.gz/fa9f17f8aea255c79d23a763277b372722ffbf01':
+    resolution: {gitHosted: true, integrity: sha512-pR6Qzl3HQztaa0ZsWe3vzOURSEGmrbA3Y5eLRqFiBqnuivr6ppNqgbeFceugSLFYaBVek/ERMhW+XXMZ/VtLZw==, tarball: https://codeload.github.com/privatecay/marine-equipment-library/tar.gz/fa9f17f8aea255c79d23a763277b372722ffbf01}
     version: 0.1.0
     engines: {node: '>=24'}
 
@@ -1145,7 +1145,7 @@ snapshots:
     dependencies:
       playwright: 1.66.1
 
-  '@privatecay/device-library@https://codeload.github.com/privatecay/device-library/tar.gz/2f144467fba0fd35c4aefda7435bc7d058718ae4': {}
+  '@privatecay/marine-equipment-library@https://codeload.github.com/privatecay/marine-equipment-library/tar.gz/fa9f17f8aea255c79d23a763277b372722ffbf01': {}
 
   '@rollup/rollup-android-arm-eabi@4.71.1':
     optional: true

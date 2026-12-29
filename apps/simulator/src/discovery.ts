@@ -24,7 +24,7 @@ export function lanAddress(host: string | undefined) {
   return host;
 }
 
-export function advertise(host: string, port: number, id: string, name = "Marine Instrument Lab") {
+export function advertise(host: string, port: number, id: string, name = "Marine Equipment Simulator") {
   lanAddress(host);
   if (!uuid.test(id)) throw new Error("Invalid lab UUID");
   if (!name.trim() || Buffer.byteLength(name) > 63 || /[\u0000-\u001f\u007f]/.test(name)) {
@@ -33,7 +33,7 @@ export function advertise(host: string, port: number, id: string, name = "Marine
   const responder = getResponder({ interface: host, disableIpv6: true });
   const service = responder.createService({
     name, type: "ydwg-raw", domain: "local", port, // DNS-SD defaults to TCP.
-    hostname: `marine-lab-${id.replaceAll("-", "").slice(0, 12)}`, restrictedAddresses: [host],
+    hostname: `equip-sim-${id.replaceAll("-", "").slice(0, 12)}`, restrictedAddresses: [host],
     txt: { v: "1", id, source: "simulated" },
   });
   void service.advertise().then(() => {

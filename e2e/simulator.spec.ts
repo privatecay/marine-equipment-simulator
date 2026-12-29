@@ -62,7 +62,7 @@ test("shutdown does not wait for Chromium to use a preconnected HTTP socket", as
 });
 
 test("instrument rows expand independently and devices are added from the library", async ({ page }) => {
-  const directory = await mkdtemp(join(tmpdir(), "marine-lab-"));
+  const directory = await mkdtemp(join(tmpdir(), "equip-sim-"));
   const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
   const url = `http://127.0.0.1:${server.httpPort}`;
   const nav = (name: string) => page.getByRole("navigation").getByText(name).click();
@@ -185,7 +185,7 @@ test("approved artwork and build details work offline; release checks are explic
     });
     await page.goto(url);
     await expect(page.locator('#devices img[src^="/art/multisensor/front.svg"]')).toHaveJSProperty("complete", true);
-    await page.getByRole("navigation").getByText("Device library").click();
+    await page.getByRole("navigation").getByText("Library", { exact: true }).click();
     const card = page.locator(".product").filter({ hasText: "SmartShunt 500A" });
     for (const view of ["Top", "Back", "Front"]) {
       await card.getByRole("button", { name: view, exact: true }).click();
