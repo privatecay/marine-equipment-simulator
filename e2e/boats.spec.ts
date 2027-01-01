@@ -167,7 +167,7 @@ test("the simulator's boat dropdown switches boats and reaches every boat action
   await expect(boat.locator("option:checked")).toHaveText("Pelican copy");
   await expect(boat.locator("option")).toHaveText(["My Boat", "Pelican", "Pelican copy"]);
   // An open instrument belongs to its boat, so switching boats returns to the list.
-  await page.getByRole("link", { name: "Airmar DST810, source 65", exact: true }).click();
+  await page.getByRole("link", { name: "DST XXX, source 65", exact: true }).click();
   const power = page.locator("#instrument").getByRole("switch");
   await power.click();
   await expect(power).not.toBeChecked();

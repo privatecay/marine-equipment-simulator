@@ -24,7 +24,9 @@ const server = await startSimulator({
   rawHost: rawHost !== undefined || bonjour === "on" ? lanAddress(rawHost) : undefined,
   bonjour: bonjour === "on" || bonjour === "relay" ? bonjour : undefined,
   bonjourName: process.env.SIM_BONJOUR_NAME,
-  catalogFetch: process.env.SIM_CATALOG_SYNC === "off" ? undefined : fetch,
+  // "bundled" also ignores an earlier download, which may be older than this build's library.
+  catalogFetch: ["off", "bundled"].includes(process.env.SIM_CATALOG_SYNC ?? "") ? undefined : fetch,
+  catalogCache: process.env.SIM_CATALOG_SYNC !== "bundled",
   czone,
 });
 console.log(`Marine Equipment Simulator: device manager on ${server.httpPort}, YDWG RAW TCP on ${server.tcpPort}`);

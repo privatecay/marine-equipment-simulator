@@ -45,6 +45,28 @@ describe("network monitor", () => {
     expect(monitor.snapshot()).toMatchObject({ generation: generation + 1, seq, messages: [], latest: [] });
   });
 
+  it("reassembles ISO transport broadcasts and shows proprietary frames canboat can't decode", () => {
+    const monitor = networkMonitor(() => new Date(0));
+    const config = { devices: [profiles["simrad-nsx-3012uw"]!.template, profiles.switch!.template] };
+    for (const line of new DeviceBus(config, () => true, 0, { steady: true }).tick(0)) monitor.record(line, "device");
+    const { latest } = monitor.snapshot();
+    const satellites = latest.find(m => m.pgn === 129540)!;
+    expect(satellites).toMatchObject({ src: profiles["simrad-nsx-3012uw"]!.template.src + 1, name: "GNSS Sats in View" });
+    expect(satellites.frames).toHaveLength(22);
+    expect(fieldsOf(satellites)).toMatchObject({ "Sats in View": 12 });
+    expect(latest.some(m => m.pgn === 60416 || m.pgn === 60160)).toBe(false);
+    const raw = latest.find(m => m.pgn === 65302)!;
+    expect(raw).toMatchObject({ name: "Proprietary (not decoded)", fields: [{ name: "Data" }] });
+  });
+
+  it("names every address of a multi-node device", () => {
+    const pilot = { ...profiles["simrad-nac-2"]!.template };
+    expect(networkDevices({ devices: [pilot] }).map(d => [d.src, d.model])).toEqual([
+      [pilot.src, "NAC-2   _Autopilot"], [pilot.src + 1, "NAC-2   _Rudder feedback"],
+      [pilot.src + 2, "NAC-2   _Virtual rudder feedbac"],
+    ]);
+  });
+
   it("names configured senders by manufacturer, model and installer label", () => {
     const shunt = { ...profiles.battery!.template, label: "House bank" };
     expect(networkDevices({ devices: [shunt] })).toEqual([expect.objectContaining({

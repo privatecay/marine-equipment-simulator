@@ -23,7 +23,7 @@ async function download(response: Response) {
   return Buffer.concat(chunks);
 }
 
-export function startCatalog(directory: string, request?: typeof fetch) {
+export function startCatalog(directory: string, request?: typeof fetch, useCache = true) {
   const file = join(directory, "lab-catalog.json");
   const shutdown = new AbortController();
   let current = bundledCatalog;
@@ -34,7 +34,7 @@ export function startCatalog(directory: string, request?: typeof fetch) {
   let pending: Promise<boolean> | undefined;
 
   try {
-    if (existsSync(file) && statSync(file).size <= maxBytes) {
+    if (useCache && existsSync(file) && statSync(file).size <= maxBytes) {
       current = parseCatalog(JSON.parse(readFileSync(file, "utf8")));
       source = "cached";
     }

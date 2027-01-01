@@ -6,6 +6,9 @@ import {
 } from "./index.js";
 
 const decode = (lines: string[]) => lines.map(line => parseYdwgLine(line)!);
+// An ISO transport broadcast counts as the PGN its announcement carries.
+const carried = (lines: string[]) => new Set(decode(lines).filter(f => f.pgn !== 60160)
+  .map(f => f.pgn === 60416 ? f.data[5]! | (f.data[6]! << 8) | (f.data[7]! << 16) : f.pgn));
 
 describe("virtual devices", () => {
   it("emits the advertised PGNs for every library simulation with valid defaults", () => {
@@ -17,11 +20,11 @@ describe("virtual devices", () => {
     for (const { profile, simulatedPGNs } of simulated) {
       const device = profiles[profile]!.template;
       const bus = new DeviceBus({ devices: [device] }, () => true, 0);
-      expect(new Set(decode(bus.tick(0)).map(frame => frame.pgn)), profile).toEqual(new Set(simulatedPGNs));
+      expect(carried(bus.tick(0)), profile).toEqual(new Set(simulatedPGNs));
     }
   });
 
-  it("sends one YDEG-04 engine instance across rapid and dynamic messages without inventing a battery", () => {
+  it("sends one YDEG-04 engine instance across its engine and battery voltage messages", () => {
     const engine = structuredClone(profiles[ENGINE_GATEWAY]!.template);
     engine.instance = 1;
     const config = { devices: [engine] };
@@ -30,24 +33,28 @@ describe("virtual devices", () => {
     const readings = (ms: number) => bus.tick(ms).map(line => parser.parseString(line)).filter(Boolean);
     const instance = "Dual Engine Starboard";
     expect(readings(0)).toMatchObject([
+      { src: 66, pgn: 126993 },
       { src: 66, pgn: 127488, fields: { Instance: instance, Speed: 2450 } },
       { src: 66, pgn: 127489, fields: {
-        Instance: instance, "Fuel Rate": 22.5, "Oil temperature": 365.2,
-        "Alternator Potential": 14.2, "Engine Load": 58,
+        Instance: instance, "Fuel Rate": 22.5, Temperature: 351.15,
+        "Alternator Potential": 14.2, "Engine Torque": 0,
       } },
+      { src: 66, pgn: 127508, fields: { Voltage: 14.2 } },
     ]);
     bus.configure({ devices: [{ ...engine, values: { ...engine.values, rpm: 0 } }] }, 1000);
-    expect(readings(1000)).toMatchObject([
+    expect(readings(1000).slice(1, 3)).toMatchObject([
       { fields: { Speed: 0 } },
-      { fields: { "Fuel Rate": 0, "Engine Load": 0, "Alternator Potential": 14.2 } },
+      { fields: { "Fuel Rate": 0, "Alternator Potential": 14.2 } },
     ]);
+    expect(readings(1000 + 500)[0]!.fields).not.toHaveProperty("Oil temperature");
     const live = new DeviceBus(config, () => true, 0);
     live.tick(0);
     live.tick(6000);
     const sample = live.liveReadings[66]!;
     expect(sample.rpm).toBeGreaterThan(2450);
     expect(sample.fuelRate).toBeGreaterThan(22.5);
-    expect(sample.load).toBeGreaterThan(58);
+    expect(sample.coolant).toBeGreaterThan(78);
+    expect(Object.keys(sample).sort()).toEqual(["coolant", "fuelRate", "rpm", "voltage"]);
     expect(engine.values.fuelRate).toBe(22.5);
   });
 
@@ -58,8 +65,8 @@ describe("virtual devices", () => {
     expect(() => validateConfig(config)).toThrow("Duplicate engine instance 0");
     hyundai.instance = 1;
     validateConfig(config);
-    hyundai.values = { ...hyundai.values, load: 101 };
-    expect(() => validateConfig(config)).toThrow("Engine load");
+    hyundai.values = { ...hyundai.values, coolant: 151 };
+    expect(() => validateConfig(config)).toThrow("Coolant temperature");
   });
 
   it("moves saved S270 engines to the YDEG-04 gateway that actually sends their data", () => {
@@ -78,17 +85,76 @@ describe("virtual devices", () => {
     expect(profiles.s270).toBeUndefined();
   });
 
-  it("adds Control 1 outputs 15 and 16 to banks saved with 14 channels, keeping the others", () => {
-    const config = defaultConfig();
-    const bank = config.devices.find(d => d.role === "switch")!;
+  it("swaps a saved gateway's oil temperature and load for coolant, leaving the generic ECU alone", () => {
+    const { coolant, ...readings } = profiles[ENGINE_GATEWAY]!.template.values;
+    const old = { ...readings, rpm: 1800, oil: 92, load: 40 };
+    const gateway = { ...profiles[ENGINE_GATEWAY]!.template, values: old, label: "Port" };
+    const ecu = { ...profiles.engine!.template, src: 71, instance: 1 };
+    for (const role of [ENGINE_GATEWAY, "s270"]) {
+      const upgraded = upgradeConfig({ devices: [{ ...gateway, role }, ecu] });
+      validateConfig(upgraded);
+      expect(upgraded.devices[0]).toEqual({ ...gateway, values: { ...readings, rpm: 1800, coolant } });
+      expect(upgraded.devices[1]).toBe(ecu);
+      expect(upgradeConfig(upgraded)).toBe(upgraded);
+    }
+    expect(Object.keys(ecu.values)).toEqual(["rpm", "oil"]);
+  });
+
+  // A Control 1 as earlier builds saved it: sixteen channels, any of them 0–3, and no battery voltage.
+  const legacyBank = (values: Record<string, number> = {}) => {
+    const { ch17, ch18, voltage, ...template } = profiles.switch!.template.values;
+    return {
+      ...profiles.switch!.template, modelId: "CZone Control 1", label: "Main panel",
+      channelLabels: { ch1: "Bilge Pump", ch13: "Nav Lights", ch14: "Anchor Light", ch15: "Chartplotter", ch16: "NMEA Power" },
+      values: { ...template, ch13: 1, ch14: 1, ch15: 0, ch16: 1, ...values },
+    };
+  };
+
+  it("turns a saved Control 1 into the COI, keeping outputs 13–16 and their names", () => {
+    const bank = legacyBank({ ch1: 1, ch2: 2, ch3: 3 });
+    const upgraded = upgradeConfig({ devices: [bank] });
+    validateConfig(upgraded);
+    expect(upgraded.devices[0]).toEqual({
+      ...bank, modelId: "C1 (80-911-0120-00)",
+      values: { ...bank.values, ch2: 0, ch3: 0, ch17: 0, ch18: 0, voltage: 13.2 },
+    });
+    expect(upgradeConfig(upgraded)).toBe(upgraded);
+    const custom = upgradeConfig({ devices: [{ ...bank, modelId: "Helm panel" }] });
+    expect(custom.devices[0]!.modelId).toBe("Helm panel");
+  });
+
+  it("reads outputs missing from a 14 channel Control 1 as unavailable", () => {
+    const bank = legacyBank();
     delete bank.values.ch15;
     delete bank.values.ch16;
-    bank.values.ch14 = 1;
-    expect(() => validateConfig(config)).toThrow("Invalid readings");
-    const upgraded = upgradeConfig(config);
+    const upgraded = upgradeConfig({ devices: [bank] });
     validateConfig(upgraded);
-    expect(upgraded.devices.find(d => d.role === "switch")!.values).toEqual({ ...bank.values, ch15: 0, ch16: 0 });
-    expect(upgradeConfig(upgraded)).toBe(upgraded);
+    expect(upgraded.devices[0]!.values).toMatchObject({ ch13: 1, ch14: 1, ch15: 3, ch16: 3 });
+  });
+
+  it("renames a saved DST810 to the Model ID it reports, unless it was renamed", () => {
+    const sensor = { ...profiles.multisensor!.template, modelId: "Airmar DST810" };
+    const upgraded = upgradeConfig({ devices: [sensor] });
+    validateConfig(upgraded);
+    expect(upgraded.devices[0]).toEqual({ ...sensor, modelId: "DST XXX" });
+    const custom = { devices: [{ ...sensor, modelId: "Bow sensor" }] };
+    expect(upgradeConfig(custom)).toBe(custom);
+  });
+
+  it("merges czone-coi and airmar-dst-xxx devices into the profiles they duplicated, beside the originals", () => {
+    const { ch13, ch14, ch15, ch16, ...channels } = profiles.switch!.template.values;
+    const coi = { ...profiles.switch!.template, role: "czone-coi", src: 81, uniqueNumber: 403081, serialCode: "LAB-81",
+      instance: 1, values: channels, channelLabels: { ch17: "Deck wash" } };
+    const dst = { ...profiles.multisensor!.template, role: "airmar-dst-xxx", src: 80, uniqueNumber: 403080,
+      serialCode: "LAB-80", instance: 1 };
+    const original = legacyBank();
+    const upgraded = upgradeConfig({ devices: [original, profiles.multisensor!.template, coi, dst] });
+    validateConfig(upgraded);
+    expect(upgraded.devices.map(d => [d.role, d.src, d.instance])).toEqual([
+      ["switch", 43, 0], ["multisensor", 65, 0], ["switch", 81, 1], ["multisensor", 80, 1],
+    ]);
+    expect(upgraded.devices[2]).toEqual({ ...coi, role: "switch", values: { ...channels, ch13: 3, ch14: 3, ch15: 3, ch16: 3 } });
+    expect(upgraded.devices[3]).toEqual({ ...dst, role: "multisensor" });
   });
 
   it("drops the retired scenario setting from boats saved with one", () => {
@@ -120,7 +186,7 @@ describe("virtual devices", () => {
       expect(live[22]!.current).toBe(0);
       depths.add(depth);
       temperatures.add(live[65]!.temperature!);
-      switches.add(batch.find(f => f.pgn === 127501)!.data.join());
+      for (const bank of batch.filter(f => f.pgn === 127501)) switches.add(bank.data.join());
     }
     expect(depths.size).toBeGreaterThan(10);
     expect(temperatures.size).toBeGreaterThan(1);
@@ -161,19 +227,18 @@ describe("virtual devices", () => {
     sensor.values = { depth: 12.34, temperature: -1.5, speed: 8.2 };
     const bus = new DeviceBus(config, () => true, 0, { steady: true });
     const readings = (now: number) => decode(bus.tick(now)).filter(f => f.src === sensor.src);
+    const single = (batch: ReturnType<typeof readings>, pgn: number) => Buffer.from(batch.find(f => f.pgn === pgn)!.data);
     const batch = readings(0);
-    expect(batch.map(f => f.pgn)).toEqual([128267, 130312, 128259]);
-    expect(batch.map(f => f.data[0])).toEqual([0, 0, 0]);
-    expect(Buffer.from(batch[0]!.data).readUInt32LE(1)).toBe(1234);
-    expect(batch[1]!.data.slice(1, 3)).toEqual([2, 0]);
-    expect(Buffer.from(batch[1]!.data).readUInt16LE(3)).toBe(27165);
-    expect(Buffer.from(batch[2]!.data).readUInt16LE(1)).toBe(422);
+    expect([...new Set(batch.map(f => f.pgn))]).toEqual([128259, 128267, 128275, 130311, 130316]);
+    expect(single(batch, 128267).readUInt32LE(1)).toBe(1234);
+    expect(single(batch, 128267).readInt16LE(5)).toBe(0); // offset
+    expect(single(batch, 130311).readUInt16LE(2)).toBe(27165);
+    expect(single(batch, 130316)[1]).toBe(2); // temperature instance
+    expect(single(batch, 128259).readUInt16LE(1)).toBe(422);
     bus.configure({ devices: config.devices.map(d => d === sensor ? { ...d, values: { ...d.values, speed: 0 } } : d) }, 100);
     const anchored = readings(100);
-    expect(anchored[2]!.data.slice(1, 3)).toEqual([0, 0]);
-    expect(anchored[1]!.data.slice(1)).toEqual(batch[1]!.data.slice(1));
-    bus.configure(config, 200);
-    expect(readings(200)[2]!.data.slice(1)).toEqual(batch[2]!.data.slice(1));
+    expect(single(anchored, 128259).readUInt16LE(1)).toBe(0);
+    expect(single(anchored, 130311)).toEqual(single(batch, 130311));
     bus.configure({ ...config, devices: config.devices.map(d => d === sensor ? { ...d, online: false } : d) }, 300);
     const next = decode(bus.tick(1200));
     expect(next.some(f => f.src === sensor.src || f.pgn === 128267)).toBe(false);
@@ -206,14 +271,17 @@ describe("virtual devices", () => {
     const bus = new DeviceBus(config, () => true, 0);
     const first = decode(bus.tick(0));
     expect(first.find(f => f.pgn === 127488)?.src).toBe(66);
-    expect(first.filter(f => f.pgn === 127508).map(f => f.src)).toEqual([21, 22]);
-    expect(bus.tick(249)).toEqual([]);
-    expect(decode(bus.tick(250))).toMatchObject([{ src: 21, pgn: 127508 }]);
+    expect(first.filter(f => f.pgn === 127508).map(f => f.src).sort()).toEqual([21, 22, 43, 66]);
+    // The switch bank, sensor and YDEG-04 replay at their own observed rates, so leave them out of the period checks.
+    const replayed = [43, 65, 66];
+    const others = (now: number) => decode(bus.tick(now)).filter(f => !replayed.includes(f.src));
+    expect(others(249)).toEqual([]);
+    expect(others(250)).toMatchObject([{ src: 21, pgn: 127508 }]);
     const remaining = config.devices.filter(d => d !== house).reverse();
     bus.configure({ ...config, devices: remaining }, 500);
-    expect(bus.tick(500)).toEqual([]);
-    const next = decode(bus.tick(1000));
-    expect(next.filter(f => f.pgn === 127508)).toMatchObject([{ src: 22 }]);
+    expect(others(500)).toEqual([]);
+    const next = decode(bus.tick(1500));
+    expect(next.filter(f => f.pgn === 127508 && !replayed.includes(f.src))).toMatchObject([{ src: 22 }]);
     expect(next.find(f => f.pgn === 127488)?.src).toBe(66);
     expect(bus.discover(60928, 21)).toEqual([]);
     expect(decode(bus.configure(config, 1100))).toMatchObject([{ pgn: 60928, src: 21 }]);
@@ -250,8 +318,9 @@ describe("PGN map", () => {
     for (const [role, { template, pgns, fields }] of Object.entries(profiles)) {
       const periodic = pgns.filter(use => use.schedule === "device");
       const bus = new DeviceBus({ devices: [template] }, () => true, 0);
-      expect(new Set(periodic.map(use => use.pgn)), role).toEqual(new Set(decode(bus.tick(0)).map(f => f.pgn)));
-      expect(periodic.flatMap(use => use.fields).sort(), role).toEqual(Object.keys(fields).sort());
+      expect(new Set(periodic.map(use => use.pgn)), role).toEqual(carried(bus.tick(0)));
+      // A reading may be carried by several PGNs or nodes, e.g. position in 129025 and 129029.
+      expect([...new Set(periodic.flatMap(use => use.fields))].sort(), role).toEqual(Object.keys(fields).sort());
       expect(pgns.filter(use => use.schedule !== "device").map(use => use.pgn), role)
         .toEqual(hasChannelLabels(role) ? [60928, 126996, 126998, 130060] : [60928, 126996, 126998]);
     }
@@ -331,7 +400,7 @@ describe("saved labels", () => {
       ({ shunt }) => { shunt.label = "x".repeat(71); },
       ({ shunt }) => { shunt.label = "Café"; },
       ({ shunt }) => { (shunt as Record<string, unknown>).channelLabels = { voltage: "House" }; },
-      ({ bank }) => { bank.channelLabels = { ch17: "Spare" }; },
+      ({ bank }) => { bank.channelLabels = { ch19: "Spare" }; },
       ({ bank }) => { bank.channelLabels = { ch1: "x".repeat(33) }; },
       ({ bank }) => { (bank as Record<string, unknown>).channelLabels = ["Cabin"]; },
     ];

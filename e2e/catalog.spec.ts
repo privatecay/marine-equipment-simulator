@@ -107,3 +107,22 @@ test("incompatible senders stay catalog-only and unsafe or duplicate records are
   device.artwork.front.data = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>').toString("base64");
   expect(() => parseCatalog(feed)).toThrow();
 });
+
+test("a build with newer simulations than the last download can use its bundled library", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "lab-bundled-"));
+  const older = fixture();
+  older.devices = older.devices.filter(d => d.profile !== "simrad-nac-2");
+  await writeFile(join(directory, "lab-catalog.json"), JSON.stringify(older));
+  const listed = (catalog: ReturnType<typeof startCatalog>) => catalog.current.library.manufacturers.Simrad!["NAC-2"];
+  const cached = startCatalog(directory);
+  const bundled = startCatalog(directory, undefined, false);
+  try {
+    expect(cached.status.source).toBe("cached");
+    expect(listed(cached)).toBeUndefined();
+    expect(bundled.status).toMatchObject({ source: "bundled", enabled: false });
+    expect(listed(bundled)!.simulatable).toBe(true);
+  } finally {
+    await Promise.all([cached.close(), bundled.close()]);
+    await rm(directory, { recursive: true, force: true });
+  }
+});

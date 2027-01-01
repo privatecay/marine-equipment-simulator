@@ -1,4 +1,5 @@
-import { simulations, type Simulation } from "@privatecay/marine-equipment-library";
+import { simulations } from "@privatecay/marine-equipment-library";
+import { bindingKey, checkNodes, type Definition, type ReplayNode } from "./replay.js";
 
 export interface Device {
   role: string;
@@ -25,8 +26,24 @@ export const PGN_NAMES: Record<number, string> = {
   60928: "ISO Address Claim",
   61184: "Proprietary, Addressed (Victron VREG)",
   65284: "CZone Switch Status",
+  65294: "CZone Proprietary 65294",
+  65295: "CZone Proprietary 65295",
+  65301: "CZone Proprietary 65301",
+  65302: "CZone Proprietary 65302",
+  65305: "Simnet Pilot Status",
+  65341: "Simnet Autopilot Angle",
+  65350: "Simnet Magnetic Field",
+  126992: "System Time",
+  126993: "Heartbeat",
   126996: "Product Information",
   126998: "Configuration Information",
+  127237: "Heading/Track Control",
+  127245: "Rudder",
+  127250: "Vessel Heading",
+  127251: "Rate of Turn",
+  127252: "Heave",
+  127257: "Attitude",
+  127258: "Magnetic Variation",
   127488: "Engine Parameters, Rapid Update",
   127489: "Engine Parameters, Dynamic",
   127501: "Binary Switch Bank Status",
@@ -35,11 +52,24 @@ export const PGN_NAMES: Record<number, string> = {
   127508: "Battery Status",
   128259: "Speed",
   128267: "Water Depth",
+  128275: "Distance Log",
+  129025: "Position, Rapid Update",
   129026: "COG & SOG, Rapid Update",
+  129029: "GNSS Position Data",
+  129283: "Cross Track Error",
   129284: "Navigation Data",
+  129285: "Route & Waypoint Information",
+  129539: "GNSS DOPs",
+  129540: "GNSS Satellites in View",
   130060: "Label",
   130306: "Wind Data",
+  130311: "Environmental Parameters",
   130312: "Temperature",
+  130316: "Temperature, Extended Range",
+  130820: "Fusion Status (proprietary)",
+  130822: "Manufacturer Proprietary 130822",
+  130829: "Manufacturer Proprietary 130829",
+  130860: "Simnet Autopilot (proprietary)",
 };
 
 /** Which PGN carries which reading or identity field of a device. */
@@ -53,16 +83,17 @@ export interface PgnUse {
   /** Added to the device's first instance. Absent when the PGN has no instance field. */
   instanceOffset?: number;
   note?: string;
+  /** Replayed messages only: the sending node, counted from the base address, and the observed intervals. */
+  node?: number;
+  periodsMs?: number[];
 }
 
 const DC_TYPES = ["Battery", "Alternator", "Converter", "Solar cell", "Wind generator"];
 
-// Mirrors frames() in bus.ts; a test keeps the two in step.
+// Mirrors frames() in bus.ts for the devices without replay data; a test keeps the two in step.
 const READINGS: Record<string, Array<[number, string[], { instanced?: boolean; note?: string }?]>> = {
-  switch: [[127501, [], { instanced: true }]],
   battery: [[127508, ["voltage", "current", "temperature"], { instanced: true }]],
   tank: [[127505, ["fluid", "level", "capacity"], { instanced: true }]],
-  multisensor: [[128267, ["depth"]], [130312, ["temperature"], { instanced: true }], [128259, ["speed"]]],
   wind: [[130306, ["wind", "angle"], { note: "Apparent wind" }]],
   environment: [[128267, ["depth"]], [130306, ["wind", "angle"], { note: "Apparent wind" }]],
   engine: [[127488, ["rpm"], { instanced: true }], [127489, ["oil", "voltage", "fuelRate", "load"], { instanced: true }]],
@@ -73,7 +104,15 @@ const READINGS: Record<string, Array<[number, string[], { instanced?: boolean; n
 };
 /** The YDEG-04, translating the Hyundai SeasAll S270's engine CAN to NMEA 2000. */
 export const ENGINE_GATEWAY = "yacht-devices-ydeg-04";
+// Only for a library release without replay data, whose gateway still has the ECU's readings.
 READINGS[ENGINE_GATEWAY] = READINGS.engine!;
+
+/** A stopped engine burns no fuel and carries no load, where the profile reports load. */
+export function stopEngine(values: Device["values"]) {
+  if (values.rpm !== 0) return;
+  values.fuelRate = 0;
+  if ("load" in values) values.load = 0;
+}
 /** Safiery STAR-Power: Victron VE.Can digital switching registers, not standard switch bank PGNs. */
 export const DIGITAL_SWITCH = "safiery-star-power";
 READINGS[DIGITAL_SWITCH] = [[61184, [], {
@@ -83,36 +122,65 @@ READINGS[DIGITAL_SWITCH] = [[61184, [], {
 /** Readings that are switch channels, and so can be named. */
 export const isChannel = (key: string) => /^ch\d+$/.test(key);
 
-function pgnUses(role: string, { fields, dcChannels }: Pick<Simulation, "fields" | "dcChannels">): PgnUse[] {
+// One entry per node and PGN; variants of a PGN share it.
+function replayUses(nodes: ReplayNode[]): PgnUse[] {
+  return nodes.flatMap((node, i) => [...new Set(node.messages.map(m => m.pgn))].map(pgn => {
+    const messages = node.messages.filter(m => m.pgn === pgn);
+    const fields = [...new Set(messages.flatMap(m => Object.values(m.bind ?? {}).map(bindingKey)))];
+    const notes = [
+      ...(messages.length > 1 ? [`${messages.length} variants`] : []),
+      ...(messages.some(m => m.transport === "bam") ? ["ISO transport (BAM)"] : []),
+      ...(fields.length ? [] : ["Fixed content, as observed"]),
+    ];
+    return {
+      pgn, name: PGN_NAMES[pgn] ?? `PGN ${pgn}`, fields, schedule: "device" as const, node: i,
+      periodsMs: [...new Set(messages.map(m => m.periodMs))].sort((a, b) => a - b),
+      ...(JSON.stringify(messages).includes('"$instance"') && { instanceOffset: 0 }),
+      ...(notes.length && { note: notes.join(" · ") }),
+    };
+  }));
+}
+
+function pgnUses(role: string, { fields, dcChannels, nodes }: Pick<Definition, "fields" | "dcChannels" | "nodes">): PgnUse[] {
   const use = (pgn: number, keys: string[], schedule: PgnUse["schedule"], extra: Partial<PgnUse> = {}): PgnUse =>
     ({ pgn, name: PGN_NAMES[pgn]!, fields: keys, schedule, ...extra });
-  const readings = dcChannels
+  const readings = nodes ? replayUses(nodes) : dcChannels
     ? dcChannels.flatMap(({ voltage, current, dcType }, instanceOffset) => [
       ...(dcType === undefined ? [] : [use(127506, [], "device", { instanceOffset, note: `DC type: ${DC_TYPES[dcType]}` })]),
       use(127508, [voltage, current], "device", { instanceOffset }),
     ])
     : READINGS[role]!.map(([pgn, keys, { instanced, note } = {}]) => use(pgn,
-      role === "switch" || role === DIGITAL_SWITCH ? Object.keys(fields) : keys.filter(key => key in fields), "device",
+      role === DIGITAL_SWITCH ? Object.keys(fields) : keys.filter(key => key in fields), "device",
       { ...(instanced && { instanceOffset: 0 }), ...(note && { note }) }));
+  const switchBank = !!(simulations[role] as Definition | undefined)?.switchBank;
   return [
     ...readings,
     use(60928, ["manufacturerCode", "uniqueNumber"], "request", { note: "Also sent when a client connects" }),
     use(126996, ["modelId", "serialCode"], "request"),
     use(126998, ["label"], "request", { note: "Installation Description #1" }),
-    ...(role === "switch" ? [use(130060, ["channelLabels"], "labels", { note: "One label per named channel of 127501" })] : []),
+    ...(switchBank ? [use(130060, ["channelLabels"], "labels", { note: "One label per named channel of 127501" })] : []),
     ...(role === DIGITAL_SWITCH
       ? [use(130060, ["channelLabels"], "labels", { note: "Custom name per named channel; channel index as hardware channel ID" })]
       : []),
   ];
 }
 
-type Profile = Omit<Simulation, "defaults"> & { template: Device; pgns: PgnUse[] };
+type Profile = Omit<Definition, "defaults"> & {
+  template: Device;
+  pgns: PgnUse[];
+  /** Instance spaces this device occupies; a unit that also sends 127501 takes a switch bank number. */
+  instanceGroups: string[];
+};
 
 // The catalog defines the product. These synthetic identities belong to the lab.
 function profile(role: string, src: number, uniqueNumber: number, serialCode = "LAB-" + src): Profile {
-  const { defaults, ...definition } = simulations[role]!;
+  const { defaults, ...definition } = simulations[role]! as Definition;
+  const { nodes, instanceGroup } = definition;
+  if (nodes) checkNodes(role, nodes);
+  const bank = instanceGroup !== "switch" && nodes?.some(node => node.messages.some(m => m.pgn === 127501));
   return {
     ...definition,
+    instanceGroups: bank ? [instanceGroup, "switch"] : [instanceGroup],
     pgns: pgnUses(role, definition),
     template: { ...structuredClone(defaults), role, src, uniqueNumber, serialCode, instance: 0,
       periodMs: definition.dcChannels ? 1500 : role === DIGITAL_SWITCH ? 5000 : 1000, online: true },
@@ -145,9 +213,40 @@ export const profiles: Record<string, Profile> = {
     },
     fields: environmentFields,
     pgns: pgnUses("environment", { fields: environmentFields }),
-    deviceClass: 60, deviceFunction: 130, productCode: 404, instanceGroup: "environment",
+    deviceClass: 60, deviceFunction: 130, productCode: 404, instanceGroup: "environment", instanceGroups: ["environment"],
   },
 };
+
+// Every other library model with replay data needs no code here: just a free block of lab addresses.
+let nextSource = 80;
+for (const [role, { nodes }] of Object.entries(simulations as Record<string, Definition>)) {
+  if (!nodes || Object.hasOwn(profiles, role)) continue;
+  profiles[role] = profile(role, nextSource, 403000 + nextSource);
+  nextSource += nodes.length;
+}
+
+/** The logical NMEA 2000 addresses one device claims: node i is at the base address and identity plus i. */
+export function deviceNodes({ role, src, uniqueNumber, modelId }: Device) {
+  const { nodes, template } = profiles[role]!;
+  return (nodes ?? [undefined]).map((node, i) => ({
+    src: src + i,
+    uniqueNumber: uniqueNumber + i,
+    node,
+    // An edited Model ID renames the first address; the others keep the library's.
+    modelId: !node || (i === 0 && modelId !== template.modelId) ? modelId : node.modelId,
+  }));
+}
+
+/** A library device whose 127501 bank takes 127502, and the reading behind each indicator. */
+export function switchBankKeys(role: string): Record<number, string> | undefined {
+  const { switchBank, nodes } = profiles[role]!;
+  if (!switchBank) return;
+  return Object.fromEntries((nodes ?? []).flatMap(node => node.messages.filter(m => m.pgn === 127501)
+    .flatMap(m => Object.entries(m.bind ?? {}).flatMap(([field, binding]) => {
+      const indicator = /^indicator(\d+)$/.exec(field)?.[1];
+      return indicator ? [[Number(indicator), bindingKey(binding)]] : [];
+    }))));
+}
 
 export const LABEL_LIMITS = { label: 70, channelLabel: 32 };
 
@@ -155,12 +254,14 @@ export function hasChannelLabels(role: string) {
   return profiles[role]?.pgns.some(use => use.pgn === 130060) ?? false;
 }
 
-export const circuits = Object.values(profiles.switch!.fields).map(field => field.label);
+/** The switch bank's channel names. The bank also has readings that aren't channels. */
+export const circuits = Object.entries(profiles.switch!.fields).filter(([key]) => isChannel(key)).map(([, field]) => field.label);
+
+// A new boat's instruments. Library models added later don't join it.
+const DEFAULT_ROLES = ["switch", "battery", "navigation", "multisensor", "wind", ENGINE_GATEWAY, "tank"];
 
 export function defaultConfig(): BusConfig {
-  const devices = Object.values(profiles)
-    .filter(({ template, dcChannels }) => !dcChannels && !["environment", "engine", DIGITAL_SWITCH].includes(template.role))
-    .map(({ template }) => structuredClone(template));
+  const devices = DEFAULT_ROLES.map(role => structuredClone(profiles[role]!.template));
   devices.push({ ...profiles.battery!.template, src: 22, instance: 1, serialCode: "LAB-22", uniqueNumber: 204813,
     values: { voltage: 12.88, current: 0, temperature: 24 } });
   for (const fluid of [1, 2]) {
@@ -171,12 +272,42 @@ export function defaultConfig(): BusConfig {
   return { devices };
 }
 
-// The S270 engine isn't on NMEA 2000; its YDEG-04 gateway is. Saved boats and exports still name the engine.
-const RETIRED: Record<string, { role: string; modelId: string }> = {
-  s270: { role: ENGINE_GATEWAY, modelId: "Hyundai SeasAll S270" },
+// Saved boats and exports may name profiles that have since been replaced. The S270 engine isn't on
+// NMEA 2000; its YDEG-04 gateway is. The CZone COI and DST XXX turned out to be the same units as the
+// Control 1 and DST810 listings, which keep their profile IDs.
+const RETIRED: Record<string, string> = {
+  s270: ENGINE_GATEWAY,
+  "czone-coi": "switch",
+  "airmar-dst-xxx": "multisensor",
+};
+// Default Model IDs saved by earlier builds, replaced by what the unit reports. Custom names stay.
+const OLD_MODEL_IDS: Record<string, string> = {
+  s270: "Hyundai SeasAll S270",
+  switch: "CZone Control 1",
+  multisensor: "Airmar DST810",
 };
 
-// Readings a profile gained after boats were saved, e.g. Control 1 outputs 15 and 16.
+// Readings a profile has since dropped: the real YDEG-04 sends coolant, not oil temperature or load.
+// A library release that still defines them keeps them.
+const DROPPED_READINGS: Record<string, string[]> = { [ENGINE_GATEWAY]: ["oil", "load"] };
+
+function droppedReadings(d: Device) {
+  const dropped = Object.hasOwn(DROPPED_READINGS, d?.role) ? DROPPED_READINGS[d.role]! : [];
+  if (!d?.values || typeof d.values !== "object") return [];
+  return dropped.filter(key => Object.hasOwn(d.values, key) && !Object.hasOwn(profiles[d.role]!.fields, key));
+}
+
+// The Control 1 listing let every output be On, Off, Error or Unavailable; the COI's first twelve are
+// only on or off. Its boats have no battery voltage yet, which tells them apart.
+function legacyBank(d: Device) {
+  if (d?.role !== "switch" || !d.values || typeof d.values !== "object" || Object.hasOwn(d.values, "voltage")) return d;
+  const stale = Object.entries(profiles.switch!.fields)
+    .filter(([key, { max }]) => isChannel(key) && max === 1 && d.values[key]! > 1 && d.values[key]! <= 3);
+  if (!stale.length) return d;
+  return { ...d, values: { ...d.values, ...Object.fromEntries(stale.map(([key]) => [key, 0])) } };
+}
+
+// Readings a profile gained after boats were saved, e.g. the COI's outputs 17 and 18.
 function missingReadings(d: Device) {
   const profile = Object.hasOwn(profiles, d?.role) ? profiles[d.role] : undefined;
   if (!profile || !d.values || typeof d.values !== "object") return [];
@@ -184,23 +315,27 @@ function missingReadings(d: Device) {
 }
 
 /**
- * Moves devices on retired profiles to their replacement and adds readings a profile has gained,
- * keeping address, instance, saved readings and labels.
+ * Moves devices on retired profiles to their replacement, and adds and removes readings as profiles
+ * change, keeping address, instance, the other saved readings and labels.
  */
 export function upgradeConfig(config: BusConfig): BusConfig {
   if (!Array.isArray(config?.devices)) return config;
   // Boats saved with a scenario lose it: every boat now fluctuates around its saved readings.
   const scenario = Object.hasOwn(config, "scenario");
   const upgrade = (device: Device) => {
-    const retired = Object.hasOwn(RETIRED, device?.role) ? RETIRED[device.role]! : undefined;
-    const d = retired ? {
-      ...device, role: retired.role,
-      modelId: device.modelId === retired.modelId ? profiles[retired.role]!.template.modelId : device.modelId,
-    } : device;
+    let d = device;
+    if (Object.hasOwn(RETIRED, d?.role)) d = { ...d, role: RETIRED[d.role]! };
+    if (Object.hasOwn(OLD_MODEL_IDS, device?.role) && device.modelId === OLD_MODEL_IDS[device.role]) {
+      d = { ...d, modelId: profiles[d.role]!.template.modelId };
+    }
+    d = legacyBank(d);
     const missing = missingReadings(d);
-    if (!missing.length) return d;
+    const dropped = droppedReadings(d);
+    if (!missing.length && !dropped.length) return d;
     const defaults = profiles[d.role]!.template.values;
-    return { ...d, values: { ...d.values, ...Object.fromEntries(missing.map(key => [key, defaults[key]!])) } };
+    const values = { ...d.values, ...Object.fromEntries(missing.map(key => [key, defaults[key]!])) };
+    for (const key of dropped) delete values[key];
+    return { ...d, values };
   };
   const devices = config.devices.map(upgrade);
   return !scenario && devices.every((d, i) => d === config.devices[i]) ? config : { devices };
@@ -246,11 +381,18 @@ export function validateConfig(config: BusConfig): void {
       || ![d.modelId, d.serialCode].every(v => typeof v === "string" && v.trim() && /^[ -~]{1,32}$/.test(v))) {
       throw new Error("Check device identity, period and address. Tank instances must be 0–13.");
     }
-    const { fields, template, instanceGroup, dcChannels, totalCurrentLimit } = profiles[d.role]!;
+    const { fields, template, instanceGroups, dcChannels, totalCurrentLimit } = profiles[d.role]!;
     const count = dcChannels?.length ?? 1;
     if (d.instance + count > 253) throw new Error(`The ${count} data instances must fit within 0–252.`);
-    const instances = Array.from({ length: count }, (_, i) => `${instanceGroup} instance ${d.instance + i}`);
-    for (const key of [`address ${d.src}`, `identity ${d.manufacturerCode}:${d.uniqueNumber}`, ...instances]) {
+    const nodes = deviceNodes(d);
+    const last = nodes.at(-1)!;
+    if (last.src > 251 || last.uniqueNumber > 2097151) {
+      throw new Error(`This device claims ${nodes.length} consecutive addresses and unique numbers; they must all fit.`);
+    }
+    const instances = instanceGroups.flatMap(group =>
+      Array.from({ length: count }, (_, i) => `${group} instance ${d.instance + i}`));
+    const claimed = nodes.flatMap(n => [`address ${n.src}`, `identity ${d.manufacturerCode}:${n.uniqueNumber}`]);
+    for (const key of [...claimed, ...instances]) {
       if (used.has(key)) throw new Error(`Duplicate ${key}`);
       used.add(key);
     }

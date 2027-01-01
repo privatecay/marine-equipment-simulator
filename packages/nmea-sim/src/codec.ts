@@ -90,6 +90,31 @@ export function encodeFastPacket(
   return lines;
 }
 
+/**
+ * ISO 11783 transport protocol, broadcast: one 60416 Broadcast Announce Message, then 60160 data
+ * transfer frames of seven bytes. Sent back to back; J1939 paces them, RAW clients don't need it.
+ */
+export function encodeBam(
+  prio: number,
+  pgn: number,
+  src: number,
+  payload: number[],
+  date: Date = new Date(),
+): string[] {
+  if (payload.length < 9 || payload.length > 1785) throw new RangeError("BAM carries 9–1785 bytes");
+  const packets = Math.ceil(payload.length / 7);
+  const announce = [32, payload.length & 0xff, payload.length >> 8, packets, 0xff,
+    pgn & 0xff, (pgn >> 8) & 0xff, (pgn >> 16) & 0xff];
+  return [
+    formatYdwgLine(prio, 60416, src, announce, "R", 0xff, date),
+    ...Array.from({ length: packets }, (_, i) => {
+      const frame = [i + 1, ...payload.slice(i * 7, i * 7 + 7)];
+      while (frame.length < 8) frame.push(0xff);
+      return formatYdwgLine(prio, 60160, src, frame, "R", 0xff, date);
+    }),
+  ];
+}
+
 export function encode60928(opts: {
   uniqueNumber: number;
   manufacturerCode: number;
@@ -193,11 +218,6 @@ export function encode127508(
   });
 }
 
-export function encode128259(speedMs: number, sid: number = 1): number[] {
-  // Paddle wheel (0); the instrument has no ground-speed measurement.
-  return payload(128259, { sid, speedWaterReferenced: speedMs, speedWaterReferencedType: 0 });
-}
-
 export function encode128267(depthM: number, offsetM: number = 0.4, sid: number = 1): number[] {
   return payload(128267, { sid, depth: depthM, offset: offsetM });
 }
@@ -219,10 +239,6 @@ export function encode130306(speedMs: number, angleRad: number, ref: number = 2,
     reference: ref,
     reserved: 0x1fffe0, // Captures clear the five bits above reference, then pad with FF FF.
   });
-}
-
-export function encode130312(instance: number, waterTempC: number, sid: number = 1): number[] {
-  return payload(130312, { sid, instance, source: 0, actualTemperature: waterTempC + 273.15 });
 }
 
 export function encode127488(instance: number, rpm: number): number[] {

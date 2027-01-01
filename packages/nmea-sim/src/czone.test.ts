@@ -43,9 +43,9 @@ describe("CZone switching on the switch bank", () => {
 
   it("rejects circuits on channels the switch bank doesn't have", () => {
     const config = parseCZoneConfig(CZONE_SEED);
-    config.circuits[0]!.channel = 17;
+    config.circuits[0]!.channel = 19;
     expect(() => new DeviceBus(defaultConfig(), () => true, 0, { czone: new CZoneSwitching({ mode: "standard", config }) }))
-      .toThrow(/channel 17; the switch bank has 16/);
+      .toThrow(/channel 19, which the switch bank doesn't have/);
   });
 
   it("turns a circuit on with F1, 40 and off with F2, 40, saving the channel", () => {
@@ -69,11 +69,11 @@ describe("CZone switching on the switch bank", () => {
     command(BIMINI, [0xf1], { sender: 1 });
     command(BIMINI, [0x40], { sender: 2 });
     command(BIMINI, [0x40], { src: 15 });
-    expect(channel(13)).toBe(0);
+    expect(channel(13)).toBe(3);
     command(DECK, [0xf1]);
     advance(1000);
     send([0x27, 0x99, DECK, 0x00, 0x00, 0x01, 0x40, 0x08], { after: 0 });
-    expect(channel(14)).toBe(0);
+    expect(channel(14)).toBe(3);
     expect(logs).toContainEqual(expect.stringMatching(/Dropped incomplete sequence F1 .* after 1000 ms/));
   });
 
@@ -119,7 +119,7 @@ describe("CZone switching on the switch bank", () => {
   it("proprietary mode ignores 127502 for CZone channels and leaves them out of 127501", () => {
     const { bus, channel, logs, command } = lab("proprietary");
     const lines = bus.command(0, { 1: 0, 13: 1 });
-    expect(channel(13)).toBe(0);
+    expect(channel(13)).toBe(3);
     expect(channel(1)).toBe(0);
     expect(logs).toContainEqual(expect.stringMatching(/Ignored 127502 .* proprietary mode/));
     const bank = lines.map(l => parseYdwgLine(l)!).find(f => f.pgn === 127501)!;
@@ -143,6 +143,40 @@ describe("CZone switching on the switch bank", () => {
     const off = lab("standard");
     off.bus.configure({ devices: off.config.devices.map(d => ({ ...d, online: false })) }, 0);
     expect(off.bus.tick(0)).toEqual([]);
+  });
+
+  // Conn's mock boat puts its circuits on outputs 15 and 16, which the COI otherwise reports unavailable.
+  const ON_15_AND_16 = parseCZoneConfig({
+    ...CZONE_SEED,
+    circuits: CZONE_SEED.circuits.filter(c => ["0x10", "0x11"].includes(c.circuitId))
+      .map((c, i) => ({ ...c, channel: 15 + i })),
+  });
+  const bankFields = (lines: string[]) => {
+    const parser = new FromPgn({ returnNulls: false, useCamel: true, resolveEnums: true, format: -1 });
+    const line = lines.find(l => parseYdwgLine(l)!.pgn === 127501)!;
+    return (parser.parseString(line) as unknown as { fields: Record<string, string> }).fields;
+  };
+
+  it("reports an output with a CZone circuit as off or on, never unavailable", () => {
+    const { bus, command, channel, saved } = lab("standard", ON_15_AND_16);
+    expect(bankFields(bus.tick(0))).toMatchObject({ indicator15: "Off", indicator16: "Off" });
+    expect(bankFields(bus.tick(2000))).not.toHaveProperty("indicator13");
+    expect(command(BIMINI, [0xf2, 0x40])).toEqual([]); // already off
+    expect(saved).toEqual([]);
+    expect(bankFields(command(BIMINI, [0xf1, 0x40]))).toMatchObject({ indicator15: "On", indicator16: "Off" });
+    expect(channel(15)).toBe(1);
+  });
+
+  it("sends only its own 65284 for the bank, not the fixed one the COI otherwise replays", () => {
+    const sent = (bus: DeviceBus) => Array.from({ length: 10 }, (_, i) => bus.tick(i * 1000)).flat()
+      .map(l => parseYdwgLine(l)!).filter(f => f.pgn === 65284).map(f => hex(f.data));
+    const fixed = "27 99 01 1C 01 48 00 00";
+    expect(sent(new DeviceBus(defaultConfig(), () => true, 0))).toContain(fixed);
+    for (const mode of ["standard", "proprietary"] as const) {
+      const lines = sent(lab(mode).bus);
+      expect(lines).toHaveLength(20);
+      expect(lines).not.toContain(fixed);
+    }
   });
 
   describe("130060 circuit labels", () => {

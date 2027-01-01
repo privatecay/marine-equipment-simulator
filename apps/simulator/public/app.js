@@ -30,12 +30,15 @@ function element(tag, text, className) {
 
 // WebKit resolves gradient references in external <use> symbols against the
 // page. Keep our bundled sprite and its paint definitions in the same document.
-async function loadArtwork() {
+async function fetchArtwork() {
   const response = await fetch("/instruments.svg");
   if (!response.ok) throw new Error("Instrument artwork unavailable");
   const sprite = new DOMParser().parseFromString(await response.text(), "image/svg+xml");
   document.querySelector(".symbols").append(...sprite.querySelectorAll("svg > defs, svg > symbol"));
 }
+
+let artworkLoad;
+const loadArtwork = () => artworkLoad ??= fetchArtwork().catch(error => console.warn(error));
 
 function illustration(role, item) {
   const paths = item?.views ?? state?.artwork[role] ?? {};
@@ -66,7 +69,8 @@ function illustration(role, item) {
   svg.setAttribute("class", "instrument");
   svg.setAttribute("aria-hidden", "true");
   const use = document.createElementNS(ns, "use");
-  if (item && item.make !== "Generic") {
+  // A catalog model without an approved picture still has its drawn symbol, if the sprite has one.
+  if (item && item.make !== "Generic" && !byId(item.profile)) {
     svg.setAttribute("viewBox", "0 0 24 24");
     svg.classList.add("missing-art", "icon");
     use.setAttribute("href", "#library-icon");
@@ -110,8 +114,11 @@ const onOff = ["Off", "On"];
 const isChannel = key => /^ch\d+$/.test(key);
 
 function choices(role, key) {
-  if (role === "switch") return switchStates;
-  if (isChannel(key) && state.profiles[role].fields[key]?.max === 1) return onOff;
+  const { nodes, fields: specs } = state.profiles[role];
+  const spec = specs[key];
+  // Outputs the unit may report as unavailable, e.g. the COI's 13–16.
+  if (isChannel(key) && spec?.max === 3) return switchStates;
+  if ((isChannel(key) || nodes) && spec?.min === 0 && spec.max === 1 && spec.step === 1) return onOff;
   if (role === "tank" && key === "fluid") return fluids;
 }
 
@@ -149,8 +156,9 @@ function pgnUses(device) {
   if (!czone || device.role !== "switch" || device.instance !== czone.bankInstance) return uses;
   const circuits = czone.circuits.map(circuit => `ch${circuit.channel}`);
   const only = !czone.reports.includes(127501);
+  // The emulation's 65284 replaces the fixed one the unit otherwise replays.
   return [
-    ...uses.map(use => use.pgn !== 127501 || !only ? use
+    ...uses.filter(use => use.pgn !== 65284).map(use => use.pgn !== 127501 || !only ? use
       : { ...use, fields: use.fields.filter(key => !circuits.includes(key)), note: "CZone circuits are only in 65284" }),
     ...(czone.reports.includes(65284) ? [{
       pgn: 65284, name: state.pgnNames[65284], fields: circuits, schedule: "czone", note: "CZone circuit on/off bits",
@@ -158,7 +166,32 @@ function pgnUses(device) {
   ];
 }
 
+// Library devices with replay data claim one address per node.
+function nodeCount(role) {
+  return state.profiles[role].nodes?.length ?? 1;
+}
+
+// Mirrors deviceNodes() in the engine.
+function deviceNodes(device) {
+  const { nodes, template } = state.profiles[device.role];
+  return (nodes ?? [undefined]).map((node, i) => ({
+    src: device.src + i,
+    uniqueNumber: device.uniqueNumber + i,
+    modelId: !node || (i === 0 && device.modelId !== template.modelId) ? device.modelId : node.modelId,
+  }));
+}
+
+function sourcesOf(src) {
+  const device = state?.config.devices.find(d => d.src === src);
+  return device ? deviceNodes(device).map(node => node.src) : [src];
+}
+
 function schedule(use, device) {
+  // Replayed messages keep their observed intervals; a device period above 1000 ms stretches them.
+  if (use.periodsMs) {
+    const scale = Math.max(1, device.periodMs / 1000);
+    return `Every ${use.periodsMs.map(period => Math.round(period * scale)).join(" and ")} ms`;
+  }
   if (use.schedule === "device") return `Every ${device.periodMs} ms`;
   if (use.schedule === "czone") return `Every ${state.czone.statusPeriodMs} ms`;
   if (use.schedule === "labels") return `Every ${state.labelPeriodMs / 1000} s and on request`;
@@ -184,6 +217,7 @@ function pgnHeading(use, device) {
   const head = element("p", undefined, "pgn-head");
   const meta = [schedule(use, device)];
   if (use.instanceOffset !== undefined) meta.unshift(`Instance ${device.instance + use.instanceOffset}`);
+  if (use.node !== undefined && nodeCount(device.role) > 1) meta.unshift(`Source ${device.src + use.node}`);
   if (use.note) meta.push(use.note);
   head.append(element("span", `PGN ${use.pgn}`, "pgn-number"), element("span", use.name, "pgn-name"),
     element("span", meta.join(" · "), "pgn-meta"));
@@ -199,6 +233,11 @@ function identityValue(device, key) {
       .filter(key => isChannel(key) && reported.includes(key) && channelName(device, key));
     return named.length ? `${named.length} channel${named.length === 1 ? "" : "s"} named` : "None set";
   }
+  const nodes = deviceNodes(device);
+  if (key === "modelId") {
+    return nodes.length === 1 ? nodes[0].modelId : nodes.map(node => `${node.src}: ${node.modelId}`).join(" · ");
+  }
+  if (key === "uniqueNumber" && nodes.length > 1) return `${nodes[0].uniqueNumber}–${nodes.at(-1).uniqueNumber}`;
   return String(device[key]);
 }
 
@@ -222,7 +261,8 @@ function powerSwitch(device, index) {
 
 function deviceMeta({ role, src, instance }) {
   const count = instanceCount(role);
-  return `SRC ${src} · ${count === 1 ? `Instance ${instance}` : `Instances ${instance}–${instance + count - 1}`}`;
+  const sources = nodeCount(role) === 1 ? src : `${src}–${src + nodeCount(role) - 1}`;
+  return `SRC ${sources} · ${count === 1 ? `Instance ${instance}` : `Instances ${instance}–${instance + count - 1}`}`;
 }
 
 function artwork(role) {
@@ -253,13 +293,13 @@ function devicePage(device, index) {
   title.append(element("p", roleName(role), "eyebrow"), heading, element("p", deviceMeta(device), "device-meta"));
   head.append(artwork(role), title, powerSwitch(device, index));
 
-  const live = online && role !== "switch";
   const groups = element("div", undefined, "pgn-groups");
   const shown = new Set();
   const uses = pgnUses(device);
   for (const use of uses.filter(use => use.schedule === "device" || use.schedule === "czone")) {
     const group = element("section", undefined, "pgn");
-    group.setAttribute("aria-label", `PGN ${use.pgn} ${use.name}`);
+    const from = use.node !== undefined && nodeCount(role) > 1 ? ` from source ${src + use.node}` : "";
+    group.setAttribute("aria-label", `PGN ${use.pgn} ${use.name}${from}`);
     group.append(pgnHeading(use, device));
     const keys = use.fields.filter(key => !shown.has(key));
     if (use.fields.length && !keys.length) {
@@ -267,14 +307,16 @@ function devicePage(device, index) {
     }
     if (keys.length) {
       const readings = element("dl", undefined, keys.some(isChannel) ? "readings channels" : "readings");
-      readings.setAttribute("aria-label", live ? "Live readings" : "Manual readings");
+      const manual = !online || (role === "switch" && keys.some(isChannel));
+      readings.setAttribute("aria-label", manual ? "Manual readings" : "Live readings");
       for (const key of keys) {
         shown.add(key);
         const cell = element("div");
-        const value = values[key];
-        const unavailable = role === "switch" && value === 3;
+        // A channel with a CZone circuit is a configured output, so unavailable is off there.
+        const value = values[key] === 3 && czoneCircuit(device, key) ? 0 : values[key];
+        const unavailable = isChannel(key) && value === 3;
         const reading = element("dd", unavailable ? "N/A" : choices(role, key)?.[value] ?? value);
-        if (live && !choices(role, key)) {
+        if (online && !choices(role, key)) {
           reading.dataset.src = src;
           reading.dataset.field = key;
           reading.title = `Manual reading: ${value}`;
@@ -313,7 +355,9 @@ function devicePage(device, index) {
   actions.append(...[["edit", "Edit"], ["duplicate", "Duplicate"], ["remove", "Remove", "danger"]]
     .map(([key, label, className]) => action(device, index, key, label, className)));
   const can = state.profiles[role].engineCan;
-  const info = [roleName(role), `Every ${periodMs} ms`];
+  const rate = !state.profiles[role].nodes ? `Every ${periodMs} ms`
+    : periodMs > 1000 ? `Observed intervals × ${periodMs / 1000}` : "Observed message rates";
+  const info = [roleName(role), rate];
   if (can) info.push(can.PROTOCOLS, `${can.ENGINE_CAN_SPEED} kbit/s`);
   foot.append(element("span", info.join(" · "), "rate"), actions);
   card.append(head, groups, foot);
@@ -530,27 +574,44 @@ function instanceLimit(role) {
 
 // A charger needs a contiguous block in the same instance space as shunts.
 function reservedStarts(devices, role) {
-  const group = state.profiles[role].instanceGroup;
+  const groups = state.profiles[role].instanceGroups;
   const starts = new Set();
   for (const d of devices) {
-    if (state.profiles[d.role].instanceGroup !== group) continue;
+    if (!state.profiles[d.role].instanceGroups.some(group => groups.includes(group))) continue;
     const end = d.instance + instanceCount(d.role);
     for (let i = d.instance - instanceCount(role) + 1; i < end; i++) starts.add(i);
   }
   return starts;
 }
 
+// Where a block of `count` addresses or identities would overlap one a device already claims.
+function blockedStarts(devices, count, key) {
+  const starts = new Set();
+  for (const d of devices) {
+    for (let i = d[key] - count + 1; i < d[key] + nodeCount(d.role); i++) starts.add(i);
+  }
+  return starts;
+}
+
+function takenStarts(devices, { role, manufacturerCode }) {
+  const sameMaker = devices.filter(d => d.manufacturerCode === manufacturerCode);
+  return {
+    src: blockedStarts(devices, nodeCount(role), "src"),
+    instance: reservedStarts(devices, role),
+    uniqueNumber: blockedStarts(sameMaker, nodeCount(role), "uniqueNumber"),
+  };
+}
+
 function allocate(template) {
   const devices = state.config.devices;
-  const { role, manufacturerCode } = template;
-  const sources = new Set(devices.map((d) => d.src));
+  const { role } = template;
+  const count = nodeCount(role);
   const group = state.profiles[role].instanceGroup;
-  const instances = reservedStarts(devices, role);
-  const numbers = new Set(devices.filter((d) => d.manufacturerCode === manufacturerCode).map((d) => d.uniqueNumber));
+  const taken = takenStarts(devices, template);
   const device = { ...template };
-  device.src = free(device.src, 0, 251, sources, "source address");
-  device.instance = free(device.instance, 0, instanceLimit(role), instances, `${group} instance`);
-  device.uniqueNumber = free(device.uniqueNumber, 1, 2097151, numbers, "device identity");
+  device.src = free(device.src, 0, 252 - count, taken.src, "source address");
+  device.instance = free(device.instance, 0, instanceLimit(role), taken.instance, `${group} instance`);
+  device.uniqueNumber = free(device.uniqueNumber, 1, 2097152 - count, taken.uniqueNumber, "device identity");
   const serials = new Set(devices.map((d) => d.serialCode));
   for (let i = 2; serials.has(device.serialCode); i++) {
     const suffix = `-${i}`;
@@ -583,6 +644,8 @@ function field(group, label, name, value, settings) {
 
 // One switch channel: its editable name beside its state.
 function channelRow(group, device, key, title) {
+  const list = { ...choices(device.role, key) };
+  if (list[3] && czoneCircuit(device, key)) list[3] = "Unavailable (CZone: off)";
   const row = element("div", undefined, "channel-row");
   const name = element("input");
   name.name = `channelLabel.${key}`;
@@ -593,7 +656,7 @@ function channelRow(group, device, key, title) {
   name.title = `Up to ${state.labelLimits.channelLabel} printable ASCII characters.`;
   name.setAttribute("aria-label", `${title} label`);
   const status = element("select");
-  options(status, Object.entries(choices(device.role, key)));
+  options(status, Object.entries(list));
   status.name = `reading.${key}`;
   status.value = device.values[key];
   status.required = true;
@@ -639,13 +702,26 @@ function showFields(template) {
   if (can) {
     fields.append(element("h3", "Simulated engine gateway"),
       element("p", `PROTOCOLS=${can.PROTOCOLS} · ENGINE_CAN_SPEED=${can.ENGINE_CAN_SPEED} (kbit/s)`, "hint"),
-      element("p", "At zero RPM the gateway reports zero fuel rate and load.", "hint"));
+      element("p", `At zero RPM the gateway reports zero ${
+        state.profiles[device.role].fields.load ? "fuel rate and load" : "fuel rate"}.`, "hint"));
   }
   if (state.profiles[device.role].pgns.some(use => use.pgn === 61184)) {
     fields.append(element("h3", "Simulated VE.Can digital switching"),
       element("p", "Channels report and accept Victron's digital switching registers (0xDF07 status, 0xDF08 on/off and dimming) " +
         "on PGN 61184, as Venus OS uses for STAR controllers. Safiery doesn't publish its messages: channel numbering from 0, " +
         "the status period and the label layout are assumptions. No 127501 switch bank is sent.", "hint"));
+  }
+  const { nodes, switchBank } = state.profiles[device.role];
+  if (nodes) {
+    fields.append(element("h3", "Replayed from real hardware"),
+      element("p", "Sends the messages observed from this model at their observed rates. Only the readings below change " +
+        "what is sent; other content, including proprietary status, stays as observed.", "hint"));
+  }
+  if (switchBank) {
+    const czone = state.czone && device.instance === state.czone.bankInstance;
+    fields.append(element("p", `A client can switch channels with PGN 127502 to instance ${device.instance}. ` +
+      (czone ? "CZone 65284 status follows the CZone circuits; other proprietary status doesn't follow the channels."
+        : "Proprietary status messages don't follow the channels."), "hint"));
   }
   fields.append(element("h3", "Baseline readings"));
   const named = hasChannelLabels(device.role);
@@ -680,7 +756,9 @@ function showFields(template) {
 
   const timing = element("div", undefined, "inputs");
   fields.append(element("h3", "Transmission"), timing);
-  field(timing, "Period (ms)", "periodMs", device.periodMs, { min: 100, max: 60000 });
+  // Replayed rates can only be slowed: 1000 keeps them, 2000 halves them.
+  field(timing, nodes ? "Slow down (1000 = observed rates)" : "Period (ms)", "periodMs", device.periodMs,
+    { min: nodes ? Math.min(1000, device.periodMs) : 100, max: 60000 });
   field(timing, "Power", "online", Number(device.online), ["Offline", "Online"]);
 
   const identity = element("div", undefined, "inputs");
@@ -689,9 +767,14 @@ function showFields(template) {
   field(identity, "Serial code", "serialCode", device.serialCode);
   field(identity, "Manufacturer code", "manufacturerCode", device.manufacturerCode, { min: 1, max: 2046 });
   field(identity, "Unique number", "uniqueNumber", device.uniqueNumber, { min: 1, max: 2097151 });
-  field(identity, "Source address", "src", device.src, { min: 0, max: 251 });
+  const count = nodeCount(device.role);
+  field(identity, count > 1 ? "First source address" : "Source address", "src", device.src, { min: 0, max: 252 - count });
   field(identity, dcChannels ? "First instance" : "Instance", "instance", device.instance, { min: 0, max: instanceLimit(device.role) });
   fields.append(element("p", "Model and serial: 1–32 printable ASCII characters each.", "hint"));
+  if (count > 1) {
+    fields.append(element("p", `Claims ${count} consecutive source addresses and unique numbers. A new Model ID renames ` +
+      "only the first address.", "hint"));
+  }
 }
 
 function openEditor(mode, original) {
@@ -762,9 +845,8 @@ form.addEventListener("submit", (event) => {
   }
   try {
     const device = readDevice();
-    const duplicate = reservedStarts(devices, device.role).has(device.instance) ||
-      devices.some((d) => d.src === device.src ||
-        (d.manufacturerCode === device.manufacturerCode && d.uniqueNumber === device.uniqueNumber));
+    const taken = takenStarts(devices, device);
+    const duplicate = ["src", "instance", "uniqueNumber"].some(key => taken[key].has(device[key]));
     if (duplicate) throw new Error("Source address, manufacturer + unique number, and instance within this device type must each be unique.");
     devices.splice(index, 0, device);
     draft.savedSrc = device.src;
@@ -897,6 +979,7 @@ async function loadLibrary() {
   const catalog = byId("catalog");
   const request = ++libraryRequest;
   if (!library) catalog.textContent = "Loading library…";
+  await loadArtwork();
   try {
     const response = await fetch("/library.json");
     if (!response.ok) throw new Error();
@@ -1278,7 +1361,7 @@ function networkPanel({ actions: actionsSlot, body: bodySlot, summary, device = 
       const text = (key ? match[2] : token).replaceAll('"', "");
       return { key: key ?? "any", options: key ? text.split(",").map(s => s.trim()).filter(Boolean) : [text] };
     }).filter(term => term.options.length && term.options[0]);
-    if (device) list.push({ key: "device", options: [source] });
+    if (device) list.push({ key: "device", options: sourcesOf(source) });
     if (!device && sourceSelect.value) list.push({ key: "src", options: [sourceSelect.value] });
     if (!device && makeSelect.value) list.push({ key: "manufacturer", options: [makeSelect.value.toLowerCase()], exact: true });
     if (pgnSelect.value) list.push({ key: "pgn", options: [pgnSelect.value] });
@@ -1288,7 +1371,8 @@ function networkPanel({ actions: actionsSlot, body: bodySlot, summary, device = 
   function data() {
     const all = frozen ?? network;
     if (!device) return all;
-    const mine = message => message.src === source || message.dst === source;
+    const sources = sourcesOf(source);
+    const mine = message => sources.includes(message.src) || sources.includes(message.dst);
     return { log: all.log.filter(mine), latest: all.latest.filter(mine) };
   }
 
@@ -1459,10 +1543,11 @@ const instrumentTraffic = networkPanel({
   summary(log, latest, problem) {
     const box = byId("instrument-traffic-summary");
     if (problem) return void (box.textContent = problem);
-    const src = route().src;
-    const sent = latest.filter(m => m.src === src).length;
+    const sources = sourcesOf(route().src);
+    const sent = latest.filter(m => sources.includes(m.src)).length;
     const received = latest.length - sent;
-    box.textContent = `${sent} kind${sent === 1 ? "" : "s"} of message sent by source ${src}`
+    const from = sources.length === 1 ? `source ${sources[0]}` : `sources ${sources[0]}–${sources.at(-1)}`;
+    box.textContent = `${sent} kind${sent === 1 ? "" : "s"} of message sent by ${from}`
       + (received ? ` · ${received} addressed to it` : "");
   },
 });
@@ -1473,7 +1558,7 @@ function renderNetwork() {
 }
 
 window.addEventListener("hashchange", showPage);
-loadArtwork().catch(error => console.warn(error));
+loadArtwork();
 showPage();
 poll();
 setInterval(poll, 1500);

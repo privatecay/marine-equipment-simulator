@@ -24,6 +24,8 @@ interface Settings {
   httpPort?: number;
   tcpPort?: number;
   catalogFetch?: typeof fetch;
+  /** False ignores the downloaded snapshot, so the bundled library is used. */
+  catalogCache?: boolean;
   /** CZone switching on the switch bank; off when omitted. */
   czone?: CZoneOptions;
 }
@@ -59,7 +61,7 @@ async function readState(req: IncomingMessage): Promise<Change> {
 
 export async function startSimulator({
   directory, password, host = "0.0.0.0", rawHost = host, httpPort = 8080, tcpPort = 2223,
-  bonjour, bonjourName, catalogFetch, czone: czoneOptions,
+  bonjour, bonjourName, catalogFetch, catalogCache, czone: czoneOptions,
 }: Settings) {
   if (password !== undefined && password.length < 12) throw new Error("Set a simulator password of at least 12 characters");
   const auth = password === undefined ? null : Buffer.from(`Basic ${Buffer.from(`admin:${password}`).toString("base64")}`);
@@ -96,7 +98,7 @@ export async function startSimulator({
   }, rawHost, { onLine: (line, origin) => network.record(line, origin) });
 
   const latestRelease = releaseChecker();
-  const catalog = startCatalog(directory, catalogFetch);
+  const catalog = startCatalog(directory, catalogFetch, catalogCache);
   let nextRefresh = 0;
   const server = createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -215,7 +217,8 @@ export async function startSimulator({
     await Promise.all([gateway.close(), catalog.close()]);
     throw error;
   }
-  const timer = setInterval(() => gateway.send(bus.tick()), 50);
+  // Replayed messages repeat as often as every 50 ms; a finer tick keeps their rates.
+  const timer = setInterval(() => gateway.send(bus.tick()), 10);
   return {
     httpPort: (server.address() as import("node:net").AddressInfo).port,
     tcpPort: gateway.port,

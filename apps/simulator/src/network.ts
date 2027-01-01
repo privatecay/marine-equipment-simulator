@@ -1,6 +1,8 @@
 import { FromPgn, lookupEnumerationName } from "@canboat/canboatjs";
 import { getPgn } from "@canboat/canboatjs/dist/pgns.js";
-import { formatYdwgLine, parseYdwgLine, type BusConfig } from "../../../packages/nmea-sim/dist/index.js";
+import {
+  deviceNodes, formatYdwgLine, isFastPacket, parseYdwgLine, type BusConfig,
+} from "../../../packages/nmea-sim/dist/index.js";
 
 export type FieldValue = string | number | boolean | null;
 
@@ -66,10 +68,14 @@ function flatten(name: string, value: unknown, unit: (name: string) => string | 
 
 /** Decodes every RAW line on the lab's network into messages, keeping a log and the latest of each. */
 export function networkMonitor(now: () => Date = () => new Date()) {
-  let parser = new FromPgn({ returnNulls: true, useCamel: false, resolveEnums: true, format: -1 });
+  // mixedFormat: a reassembled broadcast must not switch canboat out of frame-by-frame parsing.
+  const options = { returnNulls: true, useCamel: false, resolveEnums: true, format: -1, mixedFormat: true };
+  let parser = new FromPgn(options);
   let log: NetworkMessage[] = [];
   let latest = new Map<string, LatestMessage>();
   let pending = new Map<string, string[]>();
+  // ISO TP broadcasts being reassembled, by sender. canboat doesn't do this itself.
+  let transports = new Map<string, { pgn: number; size: number; data: number[]; frames: string[] }>();
   let seq = 0;
   let generation = 0;
 
@@ -77,16 +83,51 @@ export function networkMonitor(now: () => Date = () => new Date()) {
     const frame = parseYdwgLine(line);
     if (!frame) return;
     const { prio, pgn, src, dst, data } = frame;
+    const hex = data.map(b => b.toString(16).padStart(2, "0")).join(" ");
+    const sender = `${origin}:${src}`;
+    if (pgn === 60416 && data[0] === 32 && data.length === 8) {
+      transports.set(sender, {
+        pgn: data[5]! | (data[6]! << 8) | (data[7]! << 16), size: data[1]! | (data[2]! << 8), data: [], frames: [hex],
+      });
+      return;
+    }
+    const transport = pgn === 60160 ? transports.get(sender) : undefined;
+    if (transport) {
+      // Packets are numbered from 1; drop the broadcast if one is missing.
+      if (data[0] !== transport.frames.length) return void transports.delete(sender);
+      transport.data.push(...data.slice(1));
+      transport.frames.push(hex);
+      if (transport.data.length < transport.size) return;
+      transports.delete(sender);
+      const bytes = transport.data.slice(0, transport.size).map(b => b.toString(16).padStart(2, "0"));
+      const whole = [now().toISOString(), prio, transport.pgn, src, dst, transport.size, ...bytes].join(",");
+      const decoded = parser.parseString(whole);
+      if (decoded) publish({ origin, src, dst, prio, pgn: transport.pgn, data, frames: transport.frames }, decoded);
+      return;
+    }
     const key = `${origin}:${src}:${pgn}:${dst}`;
-    const frames = [...(pending.get(key) ?? []), data.map(b => b.toString(16).padStart(2, "0")).join(" ")];
+    const frames = [...(pending.get(key) ?? []), hex];
     // Clients may omit the timestamp; canboat only reads timed RAW lines.
     const timed = formatYdwgLine(prio, pgn, src, data, origin === "client" ? "T" : "R", dst, now());
-    const decoded = parser.parseString(timed);
+    let decoded = parser.parseString(timed);
+    // canboat has no definition for some proprietary single frames, e.g. CZone's 65302. Show their bytes.
+    if (!decoded && pgn >= 65280 && !isFastPacket(pgn, data.length)) {
+      decoded = { description: "Proprietary (not decoded)", fields: { Data: hex } } as unknown as typeof decoded;
+    }
     if (!decoded) {
       pending.set(key, frames.slice(-32));
       return;
     }
     pending.delete(key);
+    publish({ origin, src, dst, prio, pgn, data, frames }, decoded);
+  }
+
+  function publish(
+    { origin, src, dst, prio, pgn, data, frames }:
+      Pick<NetworkMessage, "origin" | "src" | "dst" | "prio" | "pgn" | "frames"> & { data: number[] },
+    decoded: NonNullable<ReturnType<FromPgn["parseString"]>>,
+  ) {
+    const key = `${origin}:${src}:${pgn}:${dst}`;
     // canboat names the matched definition; proprietary PGNs have several.
     const variant = (decoded as unknown as { id?: string }).id ?? "";
     const { units, skip } = unitsOf(pgn, variant);
@@ -119,10 +160,11 @@ export function networkMonitor(now: () => Date = () => new Date()) {
     record,
     /** Forget everything, e.g. when another boat becomes active and source addresses are reused. */
     reset() {
-      parser = new FromPgn({ returnNulls: true, useCamel: false, resolveEnums: true, format: -1 });
+      parser = new FromPgn(options);
       log = [];
       latest = new Map();
       pending = new Map();
+      transports = new Map();
       generation++;
     },
     /** Up to 300 messages after `since`, newest last, and the latest message of each kind. */
@@ -138,13 +180,13 @@ export function networkMonitor(now: () => Date = () => new Date()) {
 
 /** What each configured source looks like on the network: who made it, what it is and its installer label. */
 export function networkDevices(config: BusConfig) {
-  return config.devices.map(device => ({
-    src: device.src,
+  return config.devices.flatMap(device => deviceNodes(device).map(({ src, modelId }) => ({
+    src,
     manufacturer: lookupEnumerationName("MANUFACTURER_CODE", device.manufacturerCode) ?? `Manufacturer ${device.manufacturerCode}`,
-    model: device.modelId,
+    model: modelId,
     name: device.label ?? null,
     role: device.role,
     instance: device.instance,
     online: device.online,
-  }));
+  })));
 }

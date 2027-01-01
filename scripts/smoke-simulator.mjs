@@ -79,6 +79,8 @@ try {
     house.online = online;
   });
   await until("simulator runs alone", async () => (await state()).clients === 0);
+  // The CZone COI also reports battery instance 0; power it off so the checks below see the house shunt.
+  await updateConfig(config => { config.devices.find(d => d.role === "switch").online = false; });
   compose("signalk", "run", "--rm", "--no-deps", "-T", "--entrypoint", "node", "signalk",
     "-e", 'require("node:fs").writeFileSync("/home/node/.signalk/settings.json", process.argv[1])', settings);
   let sk = start("signalk");
@@ -86,19 +88,20 @@ try {
   await until("Signal K connected over RAW TCP", async () => (await state()).clients > 0);
   await until("initial voltage", async () => near((await batteries())[0]?.voltage.value, 12.74, 0.041));
   const engine = () => json(`${sk}/signalk/v1/api/vessels/self/propulsion/port`);
-  await until("YDEG-04 for the Hyundai SeasAll S270: RPM, fuel rate, oil temperature, voltage and load", async () => {
+  await until("YDEG-04 for the Hyundai SeasAll S270: RPM, fuel rate, coolant temperature and voltage", async () => {
     const port = await engine();
     return near(port.revolutions?.value * 60, 2450, 56) && near(port.fuel?.rate?.value * 3600000, 22.5, 1.21) &&
-      near(port.oilTemperature?.value, 365.2, 0.61) && near(port.alternatorVoltage?.value, 14.2, 0.041) &&
-      near(port.engineLoad?.value, 0.58, 0.031);
+      near(port.temperature?.value, 351.15, 0.61) && near(port.alternatorVoltage?.value, 14.2, 0.041);
   });
   const stopEngine = rpm => updateConfig(config => { config.devices.find(d => d.src === 66).values.rpm = rpm; });
   await stopEngine(0);
-  await until("stopped engine reports zero RPM, fuel rate and load", async () => {
+  await until("stopped engine reports zero RPM and fuel rate", async () => {
     const port = await engine();
-    return port.revolutions?.value === 0 && port.fuel?.rate?.value === 0 && port.engineLoad?.value === 0;
+    return port.revolutions?.value === 0 && port.fuel?.rate?.value === 0;
   });
   await stopEngine(2450);
+  // The YDEG-04 also reports battery instance 0; power it off so the checks below see only the house shunt.
+  await updateConfig(config => { config.devices.find(d => d.src === 66).online = false; });
   await until("DST810 depth, water temperature and speed alongside independent GPS speed", async () => {
     const { environment, navigation } = await json(`${sk}/signalk/v1/api/vessels/self`);
     return near(environment?.depth?.belowTransducer?.value, 4.8, 0.161) &&

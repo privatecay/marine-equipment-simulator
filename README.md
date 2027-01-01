@@ -136,12 +136,45 @@ and approved illustrations can update without a new Docker image.
 The last validated snapshot (`lab-catalog.json` in the data directory) remains
 available offline. A missing or invalid cache falls back to the bundled catalog.
 Set `SIM_CATALOG_SYNC=off` to disable automatic and manual catalog downloads.
+`SIM_CATALOG_SYNC=bundled` also ignores an earlier download, so the Library shows
+exactly what this build ships. Use it when the build's simulations are newer
+than the published feed, for example while testing an unreleased library.
 This is independent of checking for new application releases.
 
 Only the installed engine can simulate devices. A model needs a supported
 profile ID, matching simulation definition and the same simulated PGNs.
 New or incompatible profiles are **Catalog only** until the engine supports
 them. Refreshing never changes boat settings or executes downloaded code.
+
+### Message replay
+
+Library models observed on a real boat (CZone COI, Simrad NAC-2, NSX 3012UW and
+Precision-9, Fusion MS-RA770, Airmar DST810 and Yacht Devices YDEG-04) carry
+their message list in the library's `simulation.json`. One generic player sends
+it: each message at its observed interval, priority and framing (single frame,
+fast packet or ISO transport BAM). There is no per-model encoder.
+
+- A unit with several nodes claims consecutive source addresses and unique
+  numbers, and answers 60928, 126996 and 126998 for each.
+- Only the readings on the instrument page change what is sent. Measurements
+  fluctuate gently; settings and switches stay as set. Proprietary status,
+  routes, satellites and media text replay as fixed content.
+- A switch bank such as the COI accepts 127502 for its instance and reports the
+  new 127501 state. Its proprietary status doesn't follow the channels unless
+  [CZone switching](#czone-switching-experimental) is on. Commands are never
+  replayed on a timer.
+- The device period only slows replay: 1000 keeps the observed rates, 2000
+  doubles every interval.
+
+The COI and DST810 report the Model IDs `C1 (80-911-0120-00)` and `DST XXX`.
+Boats saved with the earlier Control 1 and DST810 listings upgrade when loaded,
+keeping channel states and names. The COI reports outputs 13–16 as unavailable
+until they are set, and its first twelve are only on or off.
+
+Banks and sensors get the next free instance. A unit that sends 127501, such as
+the NAC-2, takes a switch bank number too. The YDEG-04 and the COI report battery
+voltage on 127508 with their engine and switch bank instances, as observed, so
+on a boat whose shunt also uses that instance, give one of them another.
 
 ### Victron charger simulation
 
@@ -185,7 +218,7 @@ the channels.
 ### CZone switching (experimental)
 
 Set `SIM_CZONE=standard` or `SIM_CZONE=proprietary` to let RAW clients switch
-CZone circuits on the switch bank at instance 0 (the CZone Control 1) with
+CZone circuits on the switch bank at instance 0 (the CZone COI) with
 BEP's proprietary PGN 65280. The simulator reports circuit status on PGN 65284
 every second and on every change. It is off by default.
 
@@ -197,7 +230,8 @@ every second and on every change. It is off by default.
 Only on (`F1`, `40`) and off (`F2`, `40`) are supported; dimming is not.
 A command is `1CFF00ss 27 99 <circuit ID> 00 00 <sender> <operation> 08`,
 sent as two frames. Each circuit is mapped to a switch channel, which holds its
-state. Toggling that channel in the simulator acts like a keypad press: it
+state. A mapped output reads off rather than unavailable, and the bank's fixed
+65284 replay is replaced by this status. Toggling that channel in the simulator acts like a keypad press: it
 reports status without a command frame. The built-in circuits are:
 
 | Circuit | Circuit ID | Status module | Bit | Channel |

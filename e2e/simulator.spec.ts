@@ -97,12 +97,12 @@ test("instruments open on their own page and library devices are added in one st
     document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   try {
     await page.goto(url);
-    const sensor = page.getByRole("link", { name: "Airmar DST810, source 65", exact: true });
+    const sensor = page.getByRole("link", { name: "DST XXX, source 65", exact: true });
     const depth = page.locator("#instrument .readings div").filter({ hasText: "Water depth (m)" }).locator("dd");
     await expect(page.locator(".readings:visible")).toHaveCount(0);
     await sensor.press("Enter");
     await expect(page).toHaveURL(/#device\/65$/);
-    await expect(page.getByRole("heading", { name: "Airmar DST810", level: 2 })).toBeFocused();
+    await expect(page.getByRole("heading", { name: "DST XXX", level: 2 })).toBeFocused();
     await expect(page.locator("#devices")).toBeHidden();
     await near(depth, [[4.8, 0.161]]);
     await noOverflow();
@@ -111,13 +111,13 @@ test("instruments open on their own page and library devices are added in one st
     await expect(sensor).toBeFocused();
     await expect(page.locator(".readings:visible")).toHaveCount(0);
 
-    await page.getByRole("link", { name: "CZone Control 1, source 43", exact: true }).click();
+    await page.getByRole("link", { name: "C1 (80-911-0120-00), source 43", exact: true }).click();
     await expect(page.locator(".channels")).toBeVisible();
     await noOverflow();
     await expect(page.locator(".channels dt")).toHaveText(
-      Array.from({ length: 16 }, (_, i) => `Channel ${i + 1}`));
-    await page.getByRole("button", { name: "Edit CZone Control 1, source 43" }).click();
-    await expect(page.getByRole("combobox", { name: "Channel 4", exact: true })).toHaveValue("0");
+      Array.from({ length: 18 }, (_, i) => `Channel ${i + 1}`));
+    await page.getByRole("button", { name: "Edit C1 (80-911-0120-00), source 43" }).click();
+    await expect(page.getByRole("combobox", { name: "Channel 4", exact: true })).toHaveValue("1");
     await page.locator("#cancel").click();
     await expect(page.locator("#overlay")).toContainText("Live readings fluctuate gently around the saved readings");
     await page.getByRole("link", { name: "Instruments", exact: true }).click();
@@ -167,22 +167,22 @@ test("instruments open on their own page and library devices are added in one st
     await expect(page.locator(".product")).toHaveCount(1);
     const add = page.getByRole("button", { name: "Add Airmar DST810 to boat" });
     await add.click();
-    await expect(page.locator("#feedback")).toContainText("Added Airmar DST810 (source 65) to Pelican.");
+    await expect(page.locator("#feedback")).toContainText("Added DST XXX (source 65) to Pelican.");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.locator("#library")).toBeVisible();
     await add.click();
-    await expect(page.locator("#feedback")).toContainText("Added Airmar DST810 (source 66) to Pelican.");
+    await expect(page.locator("#feedback")).toContainText("Added DST XXX (source 66) to Pelican.");
     await expect(page.locator("#total")).toHaveText("2");
     await noOverflow();
-    await page.getByRole("link", { name: "Configure Airmar DST810, source 66" }).click();
+    await page.getByRole("link", { name: "Configure DST XXX, source 66" }).click();
     await expect(page).toHaveURL(/#device\/66$/);
     await near(depth, [[4.8, 0.161]]);
     await page.getByRole("link", { name: "Instruments", exact: true }).click();
-    await page.getByRole("button", { name: "Remove Airmar DST810, source 66" }).click();
+    await page.getByRole("button", { name: "Remove DST XXX, source 66" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page).toHaveURL(/#simulator$/);
     await expect(page.locator("#total")).toHaveText("1");
-    await expect(page.locator("#feedback")).toContainText("Removed Airmar DST810 (source 66)");
+    await expect(page.locator("#feedback")).toContainText("Removed DST XXX (source 66)");
     await noOverflow();
     await expect(sensor).toBeVisible();
     await page.reload();
@@ -267,17 +267,17 @@ test("adds a YDEG-04 engine gateway alongside an existing generic ECU with a sep
     await expect(page.getByRole("dialog")).toContainText("PROTOCOLS=HYUNDAI · ENGINE_CAN_SPEED=500");
     await expect(page.getByLabel("Instance", { exact: true })).toHaveValue("1");
     await page.getByLabel("Fuel rate (L/h)").fill("19.8");
-    await page.getByLabel("Engine load (%)").fill("51");
+    await page.getByLabel("Coolant temperature (°C)").fill("81.5");
     await page.locator("#save").click();
     await expect(page.getByRole("dialog")).not.toBeVisible();
     await page.reload();
     await expect(page).toHaveURL(/#device\/\d+$/);
     const card = page.locator("#instrument");
     await expect(card.locator(".pgn-groups")).toBeVisible();
-    await near(card.locator(".readings dd"), [[2450, 55], [92, 0.61], [14.2, 0.041], [19.8, 1.21], [51, 3.01]]);
+    await near(card.locator(".readings dd"), [[2450, 55], [81.5, 0.61], [14.2, 0.041], [19.8, 1.21]]);
     const dynamic = card.getByRole("region", { name: "PGN 127489 Engine Parameters, Dynamic" });
-    await expect(dynamic).toContainText("Instance 1 · Every 1000 ms");
-    await expect(dynamic.locator("dt")).toHaveText(["Oil temperature (°C)", "Battery voltage (V)", "Fuel rate (L/h)", "Engine load (%)"]);
+    await expect(dynamic).toContainText("Instance 1 · Every 500 ms");
+    await expect(dynamic.locator("dt")).toHaveText(["Coolant temperature (°C)", "Battery voltage (V)", "Fuel rate (L/h)"]);
     await expect(card).toContainText("HYUNDAI · 500 kbit/s");
   } finally {
     await server.close();
@@ -305,7 +305,7 @@ test("installer and channel labels are saved, shown with their PGNs and sent on 
     await expect(identity).toContainText("Installer labelHouse bank");
 
     await page.goBack();
-    await page.getByRole("link", { name: /^CZone Control 1, source/ }).click();
+    await page.getByRole("link", { name: /^C1 \(80-911-0120-00\), source/ }).click();
     const bank = page.locator("#instrument");
     await bank.getByRole("button", { name: /^Edit/ }).click();
     await expect(page.getByRole("heading", { name: "PGN 127501 · Binary Switch Bank Status" })).toBeVisible();
@@ -328,10 +328,10 @@ test("installer and channel labels are saved, shown with their PGNs and sent on 
     await expect(rows.locator(".network-value")).toHaveText(/^1\d\.\d+ V$/);
     await page.getByLabel("Filter messages").fill("");
     await page.getByLabel("PGN filter").selectOption("127501");
-    await expect(rows.filter({ hasText: "Indicator16" })).toHaveCount(1);
-    await expect(rows.filter({ hasText: "Indicator17" })).toHaveCount(0);
+    await expect(rows.filter({ hasText: "Indicator18" })).toHaveCount(1);
+    await expect(rows.filter({ hasText: "Indicator16" })).toHaveCount(0);
     await page.getByLabel("Show unavailable fields").check();
-    await expect(rows.filter({ hasText: "Indicator17" }).locator(".network-value")).toHaveText("Not available");
+    await expect(rows.filter({ hasText: "Indicator16" }).locator(".network-value")).toHaveText("Not available");
     await page.getByRole("button", { name: "Clear filters" }).click();
     await page.getByLabel("Filter messages").fill('pgn:130060 "anchor light"');
     await expect(rows.filter({ hasText: "Label" }).locator(".network-value")).toHaveText("Anchor Light", { timeout: 8000 });
@@ -502,13 +502,13 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     await expect(page.locator("#clients")).toHaveText("1");
     await expect(page.locator("#total")).toHaveText("10");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await page.getByRole("link", { name: "Airmar DST810, source 65", exact: true }).click();
+    await page.getByRole("link", { name: "DST XXX, source 65", exact: true }).click();
     const depth = page.locator('dd[data-src="65"][data-field="depth"]');
     await expect(depth).toBeVisible();
     await expect(depth).toHaveText(/^\d/);
     const firstDepth = await depth.innerText();
     await expect(depth).not.toHaveText(firstDepth, { timeout: 8000 });
-    await page.getByRole("button", { name: "Edit Airmar DST810, source 65" }).click();
+    await page.getByRole("button", { name: "Edit DST XXX, source 65" }).click();
     await expect(page.getByLabel("Water depth (m)")).toHaveValue("4.8");
     await page.locator("#cancel").click();
     expect((await state()).config).toEqual(initial.config);
@@ -543,9 +543,9 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     await page.getByRole("link", { name: "Add from Library" }).click();
     await page.getByRole("button", { name: "Add Airmar DST810 to boat" }).click();
     await expect(page.locator("#total")).toHaveText("11");
-    await page.getByRole("link", { name: "Configure Airmar DST810, source 71" }).click();
-    await expect(page.getByRole("switch", { name: "Power Airmar DST810, source 71" })).toBeChecked();
-    await page.getByRole("button", { name: "Edit Airmar DST810, source 71" }).click();
+    await page.getByRole("link", { name: "Configure DST XXX, source 71" }).click();
+    await expect(page.getByRole("switch", { name: "Power DST XXX, source 71" })).toBeChecked();
+    await page.getByRole("button", { name: "Edit DST XXX, source 71" }).click();
     await page.getByLabel("Water depth (m)").fill("12.34");
     await page.getByLabel("Water temperature (°C)").fill("18.5");
     await page.getByLabel("Speed through water (kn)").fill("5.6");
@@ -563,6 +563,77 @@ test("passwordless device management persists, emits RAW updates and rejects sta
     }));
   } finally {
     client.destroy();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a multi-node device claims a block of addresses, and a switch bank takes the next free instance", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "lab-nodes-"));
+  const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0 });
+  const url = `http://127.0.0.1:${server.httpPort}`;
+  const add = async (name: string) => {
+    await page.goto(`${url}/#library`);
+    await page.getByRole("button", { name: `Add ${name} to boat` }).click();
+    await expect(page.locator("#feedback")).toContainText("Added");
+  };
+  try {
+    await add("CZone COI");
+    await add("CZone COI");
+    await add("Simrad NSX 3012UW");
+    await add("Simrad NSX 3012UW");
+    const { config } = await (await fetch(`${url}/api/state`)).json();
+    const [, ...added] = config.devices.slice(-4);
+    expect(added.map((d: { instance: number }) => d.instance)).toEqual([2, 0, 1]);
+    expect(added[2].src - added[1].src).toBe(4);
+    expect(added[2].uniqueNumber - added[1].uniqueNumber).toBeGreaterThanOrEqual(4);
+
+    const first = added[1].src;
+    await page.goto(`${url}/#device/${first}`);
+    const card = page.locator("#instrument");
+    await expect(card).toContainText(`SRC ${first}–${first + 3}`);
+    await expect(card).toContainText(`${first + 1}: NSX-12UW iGPS`);
+    const position = card.getByRole("region", { name: `PGN 129025 Position, Rapid Update from source ${first + 1}` });
+    await expect(position).toContainText("Every 100 ms");
+    await expect(card.locator("#instrument-traffic-summary, .pgn-groups").first()).toBeVisible();
+    await expect(page.locator("#instrument-traffic-summary")).toContainText(`sent by sources ${first}–${first + 3}`);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    await page.getByRole("button", { name: /^Edit NSX-12UW/ }).click();
+    await page.getByLabel("Depth below transducer (m)").fill("33.3");
+    await page.getByLabel("Slow down (1000 = observed rates)").fill("2000");
+    await page.locator("#save").click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    await expect(position).toContainText("Every 200 ms");
+
+    await page.goto(`${url}/#device/${added[0].src}`);
+    await page.getByRole("button", { name: /^Edit C1/ }).click();
+    await expect(page.getByRole("combobox", { name: "Channel 13", exact: true })).toHaveValue("3");
+    await page.getByRole("combobox", { name: "Channel 17", exact: true }).selectOption("1");
+    await page.getByRole("textbox", { name: "Channel 17 label" }).fill("Deck wash");
+    await page.locator("#save").click();
+    await expect(page.getByRole("dialog")).not.toBeVisible();
+    await expect(card.locator(".channels div").filter({ hasText: "Channel 17" })).toContainText("Deck wash");
+    await expect(card.locator(".channels div").filter({ hasText: "Channel 13" }).locator("dd")).toHaveText("N/A");
+  } finally {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("with CZone emulation, a circuit's output reads off rather than unavailable and one 65284 is listed", async ({ page }) => {
+  const directory = await mkdtemp(join(tmpdir(), "lab-czone-"));
+  const server = await startSimulator({ directory, host: "127.0.0.1", httpPort: 0, tcpPort: 0, czone: { mode: "standard", log: () => {} } });
+  try {
+    await page.goto(`http://127.0.0.1:${server.httpPort}/#device/43`);
+    const card = page.locator("#instrument");
+    const output = (n: number) => card.locator(".channels div").filter({ hasText: `Channel ${n}` }).first().locator("dd");
+    await expect(output(13)).toHaveText("Off");
+    await expect(output(15)).toHaveText("N/A");
+    await expect(card.getByRole("region", { name: /^PGN 65284/ })).toHaveCount(1);
+    await expect(card.getByRole("region", { name: "PGN 65284 CZone Switch Status" })).toContainText("Every 1000 ms");
+    await expect(card.getByRole("region", { name: "PGN 127508 Battery Status" }).locator("dl")).toHaveAttribute("aria-label", "Live readings");
+  } finally {
     await server.close();
     await rm(directory, { recursive: true, force: true });
   }
