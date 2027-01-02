@@ -34,7 +34,7 @@
   "dependencies": {
     "@canboat/canboatjs": "3.20.0",
     "@homebridge/ciao": "^1.4.2",
-    "@privatecay/marine-equipment-library": "https://codeload.github.com/privatecay/marine-equipment-library/tar.gz/fa9f17f8aea255c79d23a763277b372722ffbf01"
+    "@privatecay/marine-equipment-library": "https://codeload.github.com/privatecay/marine-equipment-library/tar.gz/703300e85e3b88c9aa565c812bb9446c59b7d800"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
