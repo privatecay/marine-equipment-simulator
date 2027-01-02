@@ -41,6 +41,12 @@ Read `README.md` and `deploy/README.md` before changing runtime, discovery, or D
 - Catalog-only devices stay off the bus.
 - Engine tests check the PGNs emitted for every simulated profile.
 
+## Traces and decoders
+
+- Raw Bluetooth and NMEA 2000 traces, the replay tool (`scripts/trace.js`) and one decoder per protocol (`protocols/<name>/`) live in **marine-equipment-library**. The library's `library-trace-decoder` subagent (`.cursor/agents/library-trace-decoder.md` there) imports, decodes and records findings; it replaces `library-capture-ingest`.
+- Raw traces are private, local and gitignored (Backblaze B2 later). The simulator never reads them or copies observed values, addresses or serials. It consumes only the sanitized catalog and simulation profiles from the library.
+- New bus encoders still belong here.
+
 ## Sibling repos
 
 - Equipment records and simulation definitions: **marine-equipment-library**.
